@@ -19,10 +19,10 @@ button{font:inherit;border:0;border-radius:24px;padding:12px 16px;background:#ff
 <canvas id="c"></canvas>
 <div id="msg">ثبّت الموبايل حتى تفرغ إيديك الثنتين</div>
 <button id="go">ابدأ</button>
-<div id="bar"><button id="flip">كاميرا أمامية</button><button id="clear">مسح الكل</button></div>
+<div id="bar"><button id="flip">كاميرا أمامية</button><button id="clear">مسح الكل</button><button id="record">بدء التسجيل</button></div>
 <script type="module">
 const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
-let W,H,ac,out,hl,last=-1,strings=[],draft=null,hands=[],nid=0,facing='environment',started=false,prevT=0,fps=0;
+let W,H,ac,out,recordAudio,recorder=null,recordChunks=[],recording=false,hl,last=-1,strings=[],draft=null,hands=[],nid=0,facing='environment',started=false,prevT=0,fps=0;
 function size(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0)}
 addEventListener('resize',size);size();
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
@@ -30,13 +30,15 @@ const mix=(a,b,u)=>({x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u});
 const alpha=(cut,dt)=>1/(1+1/(6.283*cut*dt));
 const NAMES=['دو','ري','مي','فا','صول','لا','سي'], SEMI=[0,2,4,5,7,9,11];
 const TIPS=[8]; // Only the index fingertip plucks air strings.
-const TYPES=[['سوبرانو',28,'#06d6a0'],['وسط',21,'#ffd166'],['تينور',14,'#f78c3b'],['باص',7,'#ef476f']];
+const TYPES=[['Soprano',28,'#06d6a0'],['Alto',21,'#ffd166'],['Tenor',14,'#f78c3b'],['Bass',7,'#ef476f']];
 function info(s){
+  if(s.type&&Number.isFinite(s.midi))return {type:s.type,midi:s.midi,color:s.color};
   const len=dist(s.a,s.b), t=len/Math.hypot(W,H);
   const q=t<.2?0:t<.35?1:t<.5?2:3;
-  return {type:TYPES[q][0],base:TYPES[q][1],color:TYPES[q][2],n:Math.max(1,Math.min(8,Math.floor(len/55)))};
+  return {type:TYPES[q][0],midi:12*(3+Math.floor(TYPES[q][1]/7))+SEMI[TYPES[q][1]%7],color:TYPES[q][2]};
 }
 const keyName=k=>NAMES[k%7]+(2+Math.floor(k/7));
+const midiName=m=>['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][m%12]+(Math.floor(m/12)-1);
 function playMidi(midi){
   if(!ac)return;
   ac.resume();
@@ -52,9 +54,9 @@ function playMidi(midi){
 }
 function note(k){playMidi(12*(3+Math.floor(k/7))+SEMI[k%7])}
 function pluck(s,u){
-  const d=info(s), i=Math.min(d.n-1,Math.floor(u*d.n)), now=performance.now();
-  if(s.times[i]&&now-s.times[i]<220)return;
-  s.times[i]=s.hit=now;s.u=u;note(d.base+i);
+  const d=info(s), now=performance.now();
+  if(now-(s.lastPluck||0)<220)return;
+  s.lastPluck=s.hit=now;s.u=u;playMidi(d.midi);
 }
 function sweep(p,q,s){
   const r={x:q.x-p.x,y:q.y-p.y}, e={x:s.b.x-s.a.x,y:s.b.y-s.a.y}, den=r.x*e.y-r.y*e.x;
@@ -175,7 +177,8 @@ function track(res){
     });
     if(!held){
       if(dist(draft.a,draft.b)>50){
-        const s={a:draft.a,b:draft.b,times:[],hit:0,u:.5};
+        const a={...draft.a},b={...draft.b},initial=info({a,b});
+        const s={a,b,type:initial.type,midi:initial.midi,color:initial.color,hit:0,u:.5,lastPluck:0};
         strings.push(s);pluck(s,.5);
       }
       draft=null;
@@ -196,8 +199,7 @@ function show(s){
   g.lineCap='round';line(s.a,bend,d.color,4);line(bend,s.b,d.color,4);
   dot(s.a,8,d.color);dot(s.b,8,d.color);
   g.textAlign='center';g.font='bold 13px system-ui';g.fillStyle='#fff';
-  for(let i=0;i<d.n;i++){const p=mix(s.a,s.b,(i+.5)/d.n);g.fillText(keyName(d.base+i),p.x,p.y-12)}
-  const mid=mix(s.a,s.b,.5);g.fillStyle=d.color;g.fillText(d.type,mid.x,mid.y+24);
+  const mid=mix(s.a,s.b,.5);g.fillText(midiName(d.midi)+' · '+d.type,mid.x,mid.y+24);
 }
 const BONES=[[0,1,2,3,4],[0,5,6,7,8]];
 function draw(){
@@ -212,6 +214,11 @@ function draw(){
     }catch(e){$('msg').textContent='خطأ بالتتبع: '+e.message}
   }
   g.clearRect(0,0,W,H);
+  if(v.readyState>=2&&v.videoWidth){
+    const scale=Math.max(W/v.videoWidth,H/v.videoHeight),dw=v.videoWidth*scale,dh=v.videoHeight*scale,dx=(W-dw)/2,dy=(H-dh)/2;
+    g.save();if(facing==='user'){g.translate(W,0);g.scale(-1,1)}
+    g.filter='brightness(.75)';g.drawImage(v,dx,dy,dw,dh);g.filter='none';g.restore();
+  }
   strings.forEach(show);
   if(draft)show({a:draft.a,b:draft.b,hit:0});
   if(hands.some(h=>h.grab)){
@@ -224,6 +231,30 @@ function draw(){
     [4,8].forEach(j=>dot(h.p[j],5,h.on&&j<9?'#ffd166':'#4cc9f0'));
   });
 }
+function startRecording(){
+  if(!window.MediaRecorder||!c.captureStream){$('msg').textContent='تسجيل الفيديو غير مدعوم في هذا المتصفح';return}
+  const stream=c.captureStream(30);
+  if(recordAudio)recordAudio.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+  const mime=['video/mp4;codecs=h264,aac','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+  try{
+    recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
+    recordChunks=[];
+    recorder.ondataavailable=e=>{if(e.data&&e.data.size)recordChunks.push(e.data)};
+    recorder.onstop=()=>{
+      const type=recorder.mimeType||'video/webm',blob=new Blob(recordChunks,{type}),url=URL.createObjectURL(blob);
+      const a=document.createElement('a');a.href=url;a.download='air-strings-recording.'+(type.includes('mp4')?'mp4':'webm');
+      a.textContent='حفظ الفيديو المسجل';a.style.cssText='position:fixed;top:80px;left:50%;transform:translateX(-50%);z-index:5;background:#06d6a0;color:#061b16;padding:12px 18px;border-radius:24px;text-decoration:none';
+      document.body.appendChild(a);$('msg').textContent='اكتمل التسجيل — اضغط حفظ الفيديو';
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+    };
+    recorder.start(500);recording=true;$('record').textContent='إيقاف التسجيل';$('record').classList.add('active');$('msg').textContent='جاري تسجيل الفيديو…';
+  }catch(e){$('msg').textContent='تعذر بدء التسجيل: '+e.message}
+}
+function stopRecording(){
+  if(recorder&&recorder.state!=='inactive')recorder.stop();
+  recording=false;$('record').textContent='بدء التسجيل';$('record').classList.remove('active');
+}
+$('record').onclick=()=>recording?stopRecording():startRecording();
 async function camera(){
   v.srcObject?.getTracks().forEach(t=>t.stop());
   v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}});
@@ -243,7 +274,7 @@ $('clear').onclick=()=>{
 $('go').onclick=async()=>{
   if(navigator.audioSession)navigator.audioSession.type='playback';
   ac=new (window.AudioContext||window.webkitAudioContext)();
-  out=ac.createDynamicsCompressor();out.connect(ac.destination);
+  out=ac.createDynamicsCompressor();out.connect(ac.destination);recordAudio=ac.createMediaStreamDestination();out.connect(recordAudio);
   note(14);
   $('go').remove();started=true;
   try{
