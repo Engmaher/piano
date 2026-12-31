@@ -307,6 +307,10 @@ function draw(){
     BONES.forEach(b=>b.slice(1).forEach((j,n)=>line(h.p[b[n]],h.p[j],'#ffffff77',1)));
     [4,8].forEach(j=>dot(h.p[j],6,FINGER_TIP_COLORS[j]));
   });
+  if(recording){
+    const faceState=faceBlurEnabled?' | الوجه: '+(faceBox&&performance.now()-faceBoxAt<450?'مكتشف':'تمويه احتياطي'):'';
+    $('msg').textContent='جاري التسجيل '+formatDuration(performance.now()-recordingStartedAt)+faceState;
+  }
   paintRecordingFrame();
 }
 function paintRecordingFrame(){
