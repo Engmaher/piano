@@ -23,6 +23,7 @@ button{font:inherit;border:0;border-radius:24px;padding:12px 16px;background:#ff
 <script type="module">
 const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
 let W,H,ac,out,hl,last=-1,strings=[],draft=null,hands=[],nid=0,facing='environment',started=false,prevT=0,fps=0,mode='strings';
+const pianoActive=new Set();
 function size(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0)}
 addEventListener('resize',size);size();
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
@@ -50,6 +51,23 @@ function playMidi(midi){
   });
 }
 function note(k){playMidi(12*(3+Math.floor(k/7))+SEMI[k%7])}
+function startHeldMidi(midi){
+  if(!ac)return null;
+  ac.resume();
+  const t=ac.currentTime, voices=[];
+  [1,.45,.25,.12,.06].forEach((amp,i)=>{
+    const o=ac.createOscillator(), a=ac.createGain();
+    o.type='sine';o.frequency.value=440*2**((midi-69)/12)*(i+1);
+    a.gain.setValueAtTime(.0001,t);a.gain.linearRampToValueAtTime(amp*.22,t+.018);
+    o.connect(a).connect(out);o.start(t);voices.push({o,a,amp});
+  });
+  let released=false;
+  return ()=>{
+    if(released)return;released=true;
+    const end=ac.currentTime+.09;
+    voices.forEach(({o,a})=>{a.gain.cancelScheduledValues(ac.currentTime);a.gain.setTargetAtTime(.0001,ac.currentTime,.025);o.stop(end)});
+  };
+}
 function pluck(s,u){
   const d=info(s), i=Math.min(d.n-1,Math.floor(u*d.n)), now=performance.now();
   if(s.times[i]&&now-s.times[i]<220)return;
@@ -120,7 +138,8 @@ function drawPiano(){
   const whiteNotes=['C','D','E','F','G','A','B'];
   for(let i=0;i<pianoWhiteCount;i++){
     const x=i*kw;
-    g.fillStyle='#f4f4f4';g.strokeStyle='#1b1b1b';g.lineWidth=1;
+    const active=pianoActive.has('w'+i);
+    g.fillStyle=active?'#06d6a0':'#f4f4f4';g.strokeStyle='#1b1b1b';g.lineWidth=1;
     g.fillRect(x,top,kw-1,height);g.strokeRect(x,top,kw-1,height);
     g.fillStyle='#252525';g.textAlign='center';g.font='11px system-ui';
     g.fillText(whiteNotes[i%7]+(4+Math.floor(i/7)),x+kw/2,top+height-12);
@@ -128,14 +147,14 @@ function drawPiano(){
   const black=[{after:0,m:61},{after:1,m:63},{after:3,m:66},{after:4,m:68},{after:5,m:70},{after:7,m:73},{after:8,m:75},{after:10,m:78},{after:11,m:80},{after:12,m:82}];
   black.forEach(k=>{
     const x=(k.after+1)*kw-kw*.29;
-    g.fillStyle='#111';g.strokeStyle='#555';g.lineWidth=1;
+    g.fillStyle=pianoActive.has('b'+black.indexOf(k))?'#06d6a0':'#111';g.strokeStyle='#555';g.lineWidth=1;
     g.fillRect(x,top,kw*.58,height*.62);g.strokeRect(x,top,kw*.58,height*.62);
   });
   g.fillStyle='#fff';g.textAlign='center';g.font='bold 12px system-ui';
   g.fillText('المس أو مرّر السبابة على المفاتيح للعزف',W/2,top-12);
 }
 function setMode(next){
-  mode=next;$('bar').classList.toggle('piano',mode==='piano');draft=null;hands.forEach(h=>{h.on=false;h.grab=null;h.free=false;h.off=0;h.onCount=0;h.old=null;h.pianoKey=null});
+  mode=next;$('bar').classList.toggle('piano',mode==='piano');draft=null;hands.forEach(h=>{h.on=false;h.grab=null;h.free=false;h.off=0;h.onCount=0;h.old=null;h.pianoVoice?.();h.pianoVoice=null;h.pianoKey=null;h.pianoCandidate=null;h.pianoCount=0});pianoActive.clear();
   $('modeStrings').classList.toggle('active',mode==='strings');
   $('modePiano').classList.toggle('active',mode==='piano');
   $('msg').textContent=mode==='piano'?'وضع البيانو: استخدم طرف السبابة للعزف':'وضع أوتار الهواء: اقرص بالإبهام والسبابة للإمساك';
@@ -173,8 +192,15 @@ function track(res){
     }
     if(mode==='piano'){
       const key=pianoKeyAt(h.p[8]);
-      if(key&&key.id!==h.pianoKey)playMidi(key.midi);
-      h.pianoKey=key?.id||null;h.on=false;h.grab=null;h.free=false;
+      const candidate=key?.id||null;
+      if(candidate===h.pianoCandidate)h.pianoCount=(h.pianoCount||0)+1;
+      else{h.pianoCandidate=candidate;h.pianoCount=1}
+      if(h.pianoCount>=2&&candidate!==h.pianoKey){
+        if(h.pianoKey)pianoActive.delete(h.pianoKey);
+        h.pianoVoice?.();h.pianoVoice=null;h.pianoKey=candidate;
+        if(key){pianoActive.add(key.id);h.pianoVoice=startHeldMidi(key.midi)}
+      }
+      h.on=false;h.grab=null;h.free=false;
       next.push(h);return;
     }
     const pinch=dist(w[4],w[8])/(dist(w[0],w[5])||1);
@@ -194,6 +220,7 @@ function track(res){
     h.old=null;h.lost=true;
     if(now-h.t<250)next.push(h);
     else if(h.on)release(h);
+    if(h.lost&&h.pianoKey){pianoActive.delete(h.pianoKey);h.pianoVoice?.();h.pianoVoice=null;h.pianoKey=null}
   });
   hands=next;
   hands.forEach(h=>{if(h.grab&&h.on&&!h.lost&&!h.off)apply(h)});
