@@ -27,6 +27,7 @@ function size(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;c.width=W
 addEventListener('resize',size);size();
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
 const mix=(a,b,u)=>({x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u});
+const alpha=(cut,dt)=>1/(1+1/(6.283*cut*dt));
 const NAMES=['دو','ري','مي','فا','صول','لا','سي'], SEMI=[0,2,4,5,7,9,11];
 const TYPES=[['سوبرانو',28,'#06d6a0'],['وسط',21,'#ffd166'],['تينور',14,'#f78c3b'],['باص',7,'#ef476f']];
 function info(s){
@@ -63,7 +64,6 @@ function sweep(p,q,s){
 const trash=()=>({x:W/2,y:115});
 function grabAt(p){
   for(const s of [...strings].reverse()){
-    if(hands.some(h=>h.grab?.s===s&&h.grab.mode==='move'))continue;
     if(dist(p,s.a)<45)return {s,mode:'a'};
     if(dist(p,s.b)<45)return {s,mode:'b'};
     const dx=s.b.x-s.a.x, dy=s.b.y-s.a.y;
@@ -72,12 +72,26 @@ function grabAt(p){
   }
   return null;
 }
+function apply(h){
+  const gr=h.grab;
+  if(gr.mode!=='move'){gr.s[gr.mode]=h.pin;return}
+  const dx=h.pin.x-gr.last.x, dy=h.pin.y-gr.last.y;
+  gr.s.a={x:gr.s.a.x+dx,y:gr.s.a.y+dy};gr.s.b={x:gr.s.b.x+dx,y:gr.s.b.y+dy};
+  gr.last=h.pin;
+}
 function release(h){
+  const now=performance.now();
+  const good=[...h.hist].reverse().find(e=>now-e.t>120)||h.hist[0];
+  if(good)h.pin=good.p;
   if(h.grab){
+    apply(h);
     if(dist(h.pin,trash())<60)strings=strings.filter(s=>s!==h.grab.s);
     else pluck(h.grab.s,.5);
+  }else if(draft){
+    const i=draft.ids.indexOf(h.id);
+    if(i>=0)draft[i?'b':'a']=h.pin;
   }
-  h.on=false;h.grab=null;h.free=false;
+  h.on=false;h.grab=null;h.free=false;h.hist=[];
 }
 const TIPS=[8,12,16,20];
 function track(res){
@@ -89,40 +103,40 @@ function track(res){
     const raw=lm.map(pt), w=res.worldLandmarks[i];
     let best=-1,bd=300;
     rest.forEach((h,j)=>{const d=dist(h.p[0],raw[0]);if(d<bd){bd=d;best=j}});
-    const h=best<0?{id:++nid,on:false,off:0,p:raw,t:now,lost:0}:rest.splice(best,1)[0];
-    const dt=Math.max(.001,(now-h.t)/1000);
-    const p=raw.map((q,j)=>mix(h.p[j],q,best<0?1:1/(1+1/(2*Math.PI*(1+.03*dist(q,h.p[j])/dt)*dt))));
-    h.old=best<0||h.lost?null:h.p;h.p=p;h.t=now;h.lost=0;
+    let h;
+    if(best<0){
+      h={id:++nid,on:false,off:0,hist:[],p:raw,d:raw.map(()=>({x:0,y:0})),t:now,lost:false,old:null};
+    }else{
+      h=rest.splice(best,1)[0];
+      const dt=Math.max(.001,(now-h.t)/1000);
+      h.d=h.d.map((d,j)=>mix(d,{x:(raw[j].x-h.p[j].x)/dt,y:(raw[j].y-h.p[j].y)/dt},alpha(1,dt)));
+      h.old=h.lost?null:h.p;
+      h.p=raw.map((q,j)=>mix(h.p[j],q,alpha(1.2+.02*Math.hypot(h.d[j].x,h.d[j].y),dt)));
+      h.t=now;h.lost=false;
+    }
     const pinch=dist(w[4],w[8])/(dist(w[0],w[9])||1);
-    const open=dist(w[8],w[0])>dist(w[5],w[0])*1.1;
-    const want=h.on?pinch<.48:pinch<.3&&open&&dist(w[4],w[8])<dist(w[4],w[12]);
+    const open=dist(w[8],w[0])>dist(w[5],w[0]);
+    const want=h.on?pinch<.45:pinch<.33&&open&&dist(w[4],w[8])<dist(w[4],w[12]);
     if(want){
-      h.off=0;h.pin=mix(p[4],p[8],.5);
+      h.off=0;h.pin=mix(h.p[4],h.p[8],.5);
+      h.hist.push({t:now,p:h.pin});if(h.hist.length>10)h.hist.shift();
       if(!h.on){h.on=true;h.grab=grabAt(h.pin);h.free=!h.grab}
     }else if(h.on&&++h.off>=3)release(h);
     next.push(h);
   });
   rest.forEach(h=>{
-    h.old=null;
-    if(++h.lost<8)next.push(h);else if(h.on)release(h);
+    h.old=null;h.lost=true;
+    if(now-h.t<350)next.push(h);else if(h.on)release(h);
   });
   hands=next;
-  hands.forEach(h=>{
-    const gr=h.grab;
-    if(!gr||!h.on||h.lost)return;
-    if(gr.mode==='move'){
-      const dx=h.pin.x-gr.last.x, dy=h.pin.y-gr.last.y;
-      gr.s.a={x:gr.s.a.x+dx,y:gr.s.a.y+dy};gr.s.b={x:gr.s.b.x+dx,y:gr.s.b.y+dy};
-      gr.last=h.pin;
-    }else gr.s[gr.mode]=h.pin;
-  });
+  hands.forEach(h=>{if(h.grab&&h.on&&!h.lost&&!h.off)apply(h)});
   const free=hands.filter(h=>h.on&&h.free);
   if(free.length>=2)draft={a:free[0].pin,b:free[1].pin,ids:[free[0].id,free[1].id]};
   else if(draft){
     let held=false;
     ['a','b'].forEach((end,i)=>{
       const h=free.find(h=>h.id===draft.ids[i]);
-      if(h){draft[end]=h.pin;held=true}
+      if(h){if(!h.off)draft[end]=h.pin;held=true}
     });
     if(!held){
       if(dist(draft.a,draft.b)>50){
