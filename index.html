@@ -31,25 +31,26 @@ const alpha=(cut,dt)=>1/(1+1/(6.283*cut*dt));
 const NAMES=['دو','ري','مي','فا','صول','لا','سي'], SEMI=[0,2,4,5,7,9,11];
 const TIPS=[8]; // Only the index fingertip plucks air strings.
 const TYPES=[['Soprano',28,'#06d6a0'],['Alto',21,'#ffd166'],['Tenor',14,'#f78c3b'],['Bass',7,'#ef476f']];
-function midiForLength(len){
-  // Air Strings-style tuning: short strings are higher, long strings lower.
-  // Use every chromatic semitone from C2 through C7.
+const CHROMATIC=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function pitchForGeometry(a,b){
+  // Direction selects one of 12 chromatic notes; length selects octave 1–7.
+  let angle=Math.atan2(b.y-a.y,b.x-a.x);
+  if(angle<0)angle+=Math.PI*2;
+  const semitone=Math.round(angle/(Math.PI*2)*12)%12;
   const diagonal=Math.hypot(W,H);
   const min=Math.max(65,diagonal*.08), max=Math.max(min+1,diagonal*.68);
-  const t=Math.max(0,Math.min(1,(len-min)/(max-min)));
-  return Math.round(96-t*60);
-}
-function pitchForLength(len){
-  const midi=midiForLength(len);
-  const band=midi>=84?0:midi>=72?1:midi>=60?2:3;
-  return {midi,type:TYPES[band][0],color:TYPES[band][2]};
+  const t=Math.max(0,Math.min(1,(dist(a,b)-min)/(max-min)));
+  const octave=7-Math.round(t*6);
+  const midi=(octave+1)*12+semitone;
+  const band=octave>=6?0:octave>=4?1:octave>=3?2:3;
+  return {midi,type:TYPES[band][0],color:TYPES[band][2],note:CHROMATIC[semitone]+octave};
 }
 function info(s){
-  if(s.type&&Number.isFinite(s.midi))return {type:s.type,midi:s.midi,color:s.color};
-  return pitchForLength(dist(s.a,s.b));
+  if(s.type&&Number.isFinite(s.midi))return {type:s.type,midi:s.midi,color:s.color,note:s.note||midiName(s.midi)};
+  return pitchForGeometry(s.a,s.b);
 }
 function updateStringPitch(s){
-  Object.assign(s,pitchForLength(dist(s.a,s.b)));
+  Object.assign(s,pitchForGeometry(s.a,s.b));
 }
 const keyName=k=>NAMES[k%7]+(2+Math.floor(k/7));
 const midiName=m=>['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][m%12]+(Math.floor(m/12)-1);
@@ -197,8 +198,8 @@ function track(res){
     });
     if(!held){
       if(dist(draft.a,draft.b)>50){
-        const a={...draft.a},b={...draft.b},initial=pitchForLength(dist(a,b));
-        const s={a,b,type:initial.type,midi:initial.midi,color:initial.color,hit:0,u:.5,lastPluck:0};
+        const a={...draft.a},b={...draft.b},initial=pitchForGeometry(a,b);
+        const s={a,b,type:initial.type,midi:initial.midi,color:initial.color,note:initial.note,hit:0,u:.5,lastPluck:0};
         strings.push(s);pluck(s,.5);
       }
       draft=null;
@@ -219,7 +220,7 @@ function show(s){
   g.lineCap='round';line(s.a,bend,d.color,4);line(bend,s.b,d.color,4);
   dot(s.a,8,d.color);dot(s.b,8,d.color);
   g.textAlign='center';g.font='bold 13px system-ui';g.fillStyle='#fff';
-  const mid=mix(s.a,s.b,.5);g.fillText(midiName(d.midi)+' · '+d.type,mid.x,mid.y+24);
+  const mid=mix(s.a,s.b,.5);g.fillText((d.note||midiName(d.midi))+' · '+d.type,mid.x,mid.y+24);
 }
 const BONES=[[0,1,2,3,4],[0,5,6,7,8]];
 function draw(){
