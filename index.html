@@ -29,6 +29,7 @@ const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
 const mix=(a,b,u)=>({x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u});
 const alpha=(cut,dt)=>1/(1+1/(6.283*cut*dt));
 const NAMES=['دو','ري','مي','فا','صول','لا','سي'], SEMI=[0,2,4,5,7,9,11];
+const TIPS=[8]; // Only the index fingertip plucks air strings.
 const TYPES=[['سوبرانو',28,'#06d6a0'],['وسط',21,'#ffd166'],['تينور',14,'#f78c3b'],['باص',7,'#ef476f']];
 function info(s){
   const len=dist(s.a,s.b), t=len/Math.hypot(W,H);
