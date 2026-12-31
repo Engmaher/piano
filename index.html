@@ -23,7 +23,7 @@ button{font:inherit;border:0;border-radius:24px;padding:12px 16px;background:#ff
 <div id="bar"><button id="flip">كاميرا أمامية</button><button id="clear">مسح الكل</button><button id="record">بدء التسجيل</button></div>
 <script type="module">
 const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
-let W,H,ac,out,recordAudio,recorder=null,recordChunks=[],recording=false,hl,last=-1,strings=[],draft=null,hands=[],nid=0,facing='environment',started=false,prevT=0,fps=0;
+let W,H,ac,out,recordAudio,recorder=null,recordChunks=[],recording=false,hl,last=-1,strings=[],draft=null,hands=[],nid=0,nextStringColor=0,facing='environment',started=false,prevT=0,fps=0;
 function size(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0)}
 addEventListener('resize',size);size();
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
@@ -32,6 +32,7 @@ const alpha=(cut,dt)=>1/(1+1/(6.283*cut*dt));
 const NAMES=['دو','ري','مي','فا','صول','لا','سي'], SEMI=[0,2,4,5,7,9,11];
 const TIPS=[8]; // Only the index fingertip plucks air strings.
 const TYPES=[['Soprano',28,'#06d6a0'],['Alto',21,'#ffd166'],['Tenor',14,'#f78c3b'],['Bass',7,'#ef476f']];
+const NEON_COLORS=['#00F5FF','#FF2BD6','#B6FF00','#FF6A00','#7C4DFF','#00FF85','#FF3B5C','#FFD600'];
 const LETTERS=['A','B','C','D','E','F','G'];
 const LETTER_SEMITONES={A:9,B:11,C:0,D:2,E:4,F:5,G:7};
 let selectedLetter='C';
@@ -54,7 +55,9 @@ function info(s){
   return pitchForGeometry(s.a,s.b,s.letter||selectedLetter);
 }
 function updateStringPitch(s){
+  const fixedColor=s.stringColor||s.color;
   Object.assign(s,pitchForGeometry(s.a,s.b,s.letter||selectedLetter,s.octave));
+  if(fixedColor)s.color=fixedColor;
 }
 const keyName=k=>NAMES[k%7]+(2+Math.floor(k/7));
 const midiName=m=>['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][m%12]+(Math.floor(m/12)-1);
@@ -123,7 +126,6 @@ function release(h){
   if(h.grab){
     apply(h);
     if(dist(h.pin,trash())<60)strings=strings.filter(s=>s!==h.grab.s);
-    else pluck(h.grab.s,.5);
   }else if(draft){
     const i=draft.ids.indexOf(h.id);
     if(i>=0)draft[i?'b':'a']=h.pin;
@@ -131,6 +133,13 @@ function release(h){
   h.on=false;h.grab=null;h.free=false;
 }
 
+function indexFingerExtended(p){
+  const ax=p[5].x-p[6].x, ay=p[5].y-p[6].y;
+  const bx=p[7].x-p[6].x, by=p[7].y-p[6].y;
+  const denom=Math.hypot(ax,ay)*Math.hypot(bx,by)||1;
+  const angle=Math.acos(Math.max(-1,Math.min(1,(ax*bx+ay*by)/denom)))*180/Math.PI;
+  return angle>145;
+}
 function track(res){
   const now=performance.now(), mirror=facing==='user';
   const k=Math.max(W/v.videoWidth,H/v.videoHeight);
@@ -210,15 +219,16 @@ function track(res){
     if(!held){
       if(dist(draft.a,draft.b)>50){
         const a={...draft.a},b={...draft.b},initial=pitchForGeometry(a,b,selectedLetter);
-        const s={a,b,...initial,hit:0,u:.5,lastPluck:0};
-        strings.push(s);pluck(s,.5);
+        const color=NEON_COLORS[nextStringColor++%NEON_COLORS.length];
+        const s={a,b,...initial,color,stringColor:color,hit:0,u:.5,lastPluck:0};
+        strings.push(s);
       }
       draft=null;
     }
   }
   hands.forEach(h=>{
-    if(h.on||!h.old||h.lost)return;
-    TIPS.forEach(j=>{if(dist(h.old[j],h.p[j])<300)strings.forEach(s=>sweep(h.old[j],h.p[j],s))});
+    if(h.on||!h.old||h.lost||!indexFingerExtended(h.p))return;
+    TIPS.forEach(j=>{if(j===8&&dist(h.old[j],h.p[j])<300)strings.forEach(s=>sweep(h.old[j],h.p[j],s))});
   });
 }
 function line(a,b,color,w){g.strokeStyle=color;g.lineWidth=w;g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke()}
@@ -232,20 +242,18 @@ function show(s){
   const bend={x:m.x-(s.b.y-s.a.y)/len*wob,y:m.y+(s.b.x-s.a.x)/len*wob};
   g.save();
   g.lineCap='round';
-  if(active){
-    g.shadowColor=d.color;
-    g.shadowBlur=18+24*pulse;
-    g.globalAlpha=.55+.45*fade;
-    line(s.a,bend,d.color,9+3*pulse);
-    line(bend,s.b,d.color,9+3*pulse);
-  }
-  g.globalAlpha=1;
   g.shadowColor=d.color;
-  g.shadowBlur=active?14+20*pulse:3;
-  line(s.a,bend,d.color,active?5:4);
-  line(bend,s.b,d.color,active?5:4);
-  dot(s.a,active?9+pulse*2:8,d.color);
-  dot(s.b,active?9+pulse*2:8,d.color);
+  g.shadowBlur=active?26+34*pulse:16;
+  g.globalAlpha=active?.45+.5*fade:.55;
+  line(s.a,bend,d.color,active?12+4*pulse:8);
+  line(bend,s.b,d.color,active?12+4*pulse:8);
+  g.globalAlpha=1;
+  g.shadowBlur=active?22+28*pulse:12;
+  line(s.a,bend,d.color,active?5+2*pulse:4);
+  line(bend,s.b,d.color,active?5+2*pulse:4);
+  g.shadowBlur=0;
+  dot(s.a,active?10+pulse*2:8,d.color);
+  dot(s.b,active?10+pulse*2:8,d.color);
   g.restore();
   g.textAlign='center';g.font='bold 13px system-ui';g.fillStyle='#fff';
   const mid=mix(s.a,s.b,.5);g.fillText((d.note||midiName(d.midi))+' · '+d.type,mid.x,mid.y+24);
@@ -323,7 +331,7 @@ $('flip').onclick=async()=>{
   if(started)try{await camera()}catch(e){$('msg').textContent='خطأ بالكاميرا: '+e.message}
 };
 $('clear').onclick=()=>{
-  strings=[];draft=null;
+  strings=[];draft=null;nextStringColor=0;
   hands.forEach(h=>{h.on=false;h.grab=null;h.free=false;h.off=0;h.onCount=0;h.old=null});
 };
 $('go').onclick=async()=>{
