@@ -10,7 +10,7 @@ video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 video{filter:brightness(.75)}
 button{font:inherit;border:0;border-radius:24px;padding:12px 16px;background:#ffd166;color:#111}
 #go{position:fixed;top:45%;left:25%;width:50%}
-#bar{position:fixed;bottom:24px;width:100%;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:0 8px;box-sizing:border-box}#bar button{padding:10px 13px;font-size:13px}#bar button.active{background:#06d6a0;color:#061b16}#msg{z-index:2}#go{z-index:3}
+#bar{position:fixed;bottom:24px;width:100%;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:0 8px;box-sizing:border-box;z-index:4}#bar button{padding:10px 13px;font-size:13px}#bar button.active{background:#06d6a0;color:#061b16}#notes{position:fixed;top:82px;left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:4;direction:ltr}#notes button{min-width:38px;padding:9px 11px;font-weight:700;background:#ffffffdd}#notes button.active{background:#06d6a0;color:#061b16}#msg{z-index:2}#go{z-index:3}
 #msg{position:fixed;top:45px;width:100%;text-align:center;font-size:13px;pointer-events:none}
 </style>
 </head>
@@ -19,6 +19,7 @@ button{font:inherit;border:0;border-radius:24px;padding:12px 16px;background:#ff
 <canvas id="c"></canvas>
 <div id="msg">ثبّت الموبايل حتى تفرغ إيديك الثنتين</div>
 <button id="go">ابدأ</button>
+<div id="notes" aria-label="اختيار الحرف الموسيقي"><button data-note="A">A</button><button data-note="B">B</button><button data-note="C" class="active">C</button><button data-note="D">D</button><button data-note="E">E</button><button data-note="F">F</button><button data-note="G">G</button></div>
 <div id="bar"><button id="flip">كاميرا أمامية</button><button id="clear">مسح الكل</button><button id="record">بدء التسجيل</button></div>
 <script type="module">
 const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
@@ -31,26 +32,28 @@ const alpha=(cut,dt)=>1/(1+1/(6.283*cut*dt));
 const NAMES=['دو','ري','مي','فا','صول','لا','سي'], SEMI=[0,2,4,5,7,9,11];
 const TIPS=[8]; // Only the index fingertip plucks air strings.
 const TYPES=[['Soprano',28,'#06d6a0'],['Alto',21,'#ffd166'],['Tenor',14,'#f78c3b'],['Bass',7,'#ef476f']];
-const CHROMATIC=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
-function pitchForGeometry(a,b){
-  // Direction selects one of 12 chromatic notes; length selects octave 1–7.
-  let angle=Math.atan2(b.y-a.y,b.x-a.x);
-  if(angle<0)angle+=Math.PI*2;
-  const semitone=Math.round(angle/(Math.PI*2)*12)%12;
+const LETTERS=['A','B','C','D','E','F','G'];
+const LETTER_SEMITONES={A:9,B:11,C:0,D:2,E:4,F:5,G:7};
+let selectedLetter='C';
+function pitchForGeometry(a,b,letter=selectedLetter){
+  // String length selects octave 1–6. Only a left-leaning angle adds a sharp.
   const diagonal=Math.hypot(W,H);
   const min=Math.max(65,diagonal*.08), max=Math.max(min+1,diagonal*.68);
   const t=Math.max(0,Math.min(1,(dist(a,b)-min)/(max-min)));
-  const octave=7-Math.round(t*6);
+  const octave=6-Math.round(t*5);
+  const angle=Math.atan2(b.y-a.y,b.x-a.x);
+  const sharp=angle < -Math.PI/15; // 12-degree threshold on the left-leaning side only.
+  const semitone=(LETTER_SEMITONES[letter]??0)+(sharp?1:0);
   const midi=(octave+1)*12+semitone;
   const band=octave>=6?0:octave>=4?1:octave>=3?2:3;
-  return {midi,type:TYPES[band][0],color:TYPES[band][2],note:CHROMATIC[semitone]+octave};
+  return {midi,type:TYPES[band][0],color:TYPES[band][2],note:letter+(sharp?'#':'')+octave,letter,sharp,octave};
 }
 function info(s){
-  if(s.type&&Number.isFinite(s.midi))return {type:s.type,midi:s.midi,color:s.color,note:s.note||midiName(s.midi)};
-  return pitchForGeometry(s.a,s.b);
+  if(s.type&&Number.isFinite(s.midi))return {type:s.type,midi:s.midi,color:s.color,note:s.note||midiName(s.midi),letter:s.letter,sharp:s.sharp,octave:s.octave};
+  return pitchForGeometry(s.a,s.b,s.letter||selectedLetter);
 }
 function updateStringPitch(s){
-  Object.assign(s,pitchForGeometry(s.a,s.b));
+  Object.assign(s,pitchForGeometry(s.a,s.b,s.letter||selectedLetter));
 }
 const keyName=k=>NAMES[k%7]+(2+Math.floor(k/7));
 const midiName=m=>['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][m%12]+(Math.floor(m/12)-1);
@@ -198,8 +201,8 @@ function track(res){
     });
     if(!held){
       if(dist(draft.a,draft.b)>50){
-        const a={...draft.a},b={...draft.b},initial=pitchForGeometry(a,b);
-        const s={a,b,type:initial.type,midi:initial.midi,color:initial.color,note:initial.note,hit:0,u:.5,lastPluck:0};
+        const a={...draft.a},b={...draft.b},initial=pitchForGeometry(a,b,selectedLetter);
+        const s={a,b,...initial,hit:0,u:.5,lastPluck:0};
         strings.push(s);pluck(s,.5);
       }
       draft=null;
@@ -276,6 +279,12 @@ function stopRecording(){
   recording=false;$('record').textContent='بدء التسجيل';$('record').classList.remove('active');
 }
 $('record').onclick=()=>recording?stopRecording():startRecording();
+$('notes').querySelectorAll('[data-note]').forEach(button=>{
+  button.onclick=()=>{
+    selectedLetter=button.dataset.note;
+    $('notes').querySelectorAll('[data-note]').forEach(b=>b.classList.toggle('active',b===button));
+  };
+});
 async function camera(){
   v.srcObject?.getTracks().forEach(t=>t.stop());
   v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}});
