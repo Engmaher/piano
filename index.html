@@ -89,12 +89,13 @@ function sweep(p,q,s){
   if(t>=0&&t<=1&&u>=0&&u<=1)pluck(s,u);
 }
 const trash=()=>({x:W/2,y:115});
-function grabAt(p){
+function grabAt(p,pending=[]){
   let best=null,bestD=Infinity;
+  const activeHands=hands.concat(pending);
   for(const s of strings){
     const da=dist(p,s.a), db=dist(p,s.b);
     const mode=da<=db?'a':'b', d=Math.min(da,db);
-    const alreadyHeld=hands.some(h=>h.on&&h.grab?.s===s&&h.grab.mode===mode);
+    const alreadyHeld=activeHands.some(h=>h.on&&h.grab?.s===s&&h.grab.mode===mode);
     if(d<=42&&!alreadyHeld&&d<bestD){best={s,mode};bestD=d}
   }
   return best;
@@ -201,7 +202,7 @@ function track(res){
     if(h.on?hold:close){
       h.off=0;h.onCount=(h.onCount||0)+1;
       h.pin=mix(h.p[4],h.p[8],.5);
-      if(!h.on&&h.onCount>=3){h.on=true;h.grab=grabAt(h.pin);h.free=!h.grab}
+      if(!h.on&&h.onCount>=3){h.on=true;h.grab=grabAt(h.pin,next);h.free=!h.grab}
     }else{
       h.onCount=0;
       if(h.on&&++h.off>=4)release(h);
