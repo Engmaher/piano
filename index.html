@@ -109,8 +109,8 @@ function apply(h){
     gr.s[gr.mode]={x:h.pin.x,y:h.pin.y};
     const after=dist(s.a,s.b);
     s.octaveTravel=(s.octaveTravel||0)+(after-before);
-    while(s.octaveTravel>=40&&s.octave>1){s.octave--;s.octaveTravel-=40}
-    while(s.octaveTravel<=-40&&s.octave<6){s.octave++;s.octaveTravel+=40}
+    while(s.octaveTravel>=20&&s.octave>1){s.octave--;s.octaveTravel-=20}
+    while(s.octaveTravel<=-20&&s.octave<6){s.octave++;s.octaveTravel+=20}
     if((s.octave===1&&s.octaveTravel>0)||(s.octave===6&&s.octaveTravel<0))s.octaveTravel=0;
     updateStringPitch(s);
     return;
@@ -225,11 +225,28 @@ function line(a,b,color,w){g.strokeStyle=color;g.lineWidth=w;g.beginPath();g.mov
 function dot(p,r,color){g.fillStyle=color;g.beginPath();g.arc(p.x,p.y,r,0,7);g.fill()}
 function show(s){
   const d=info(s), age=performance.now()-(s.hit||-1e9);
-  const wob=age<900?Math.sin(age/18)*(1-age/900)*22:0;
+  const active=age>=0&&age<700, fade=active?1-age/700:0;
+  const wob=active?Math.sin(age/15)*fade*25:0;
+  const pulse=active?Math.sin(age/38)*.5+.5:0;
   const m=mix(s.a,s.b,s.u??.5), len=dist(s.a,s.b)||1;
   const bend={x:m.x-(s.b.y-s.a.y)/len*wob,y:m.y+(s.b.x-s.a.x)/len*wob};
-  g.lineCap='round';line(s.a,bend,d.color,4);line(bend,s.b,d.color,4);
-  dot(s.a,8,d.color);dot(s.b,8,d.color);
+  g.save();
+  g.lineCap='round';
+  if(active){
+    g.shadowColor=d.color;
+    g.shadowBlur=18+24*pulse;
+    g.globalAlpha=.55+.45*fade;
+    line(s.a,bend,d.color,9+3*pulse);
+    line(bend,s.b,d.color,9+3*pulse);
+  }
+  g.globalAlpha=1;
+  g.shadowColor=d.color;
+  g.shadowBlur=active?14+20*pulse:3;
+  line(s.a,bend,d.color,active?5:4);
+  line(bend,s.b,d.color,active?5:4);
+  dot(s.a,active?9+pulse*2:8,d.color);
+  dot(s.b,active?9+pulse*2:8,d.color);
+  g.restore();
   g.textAlign='center';g.font='bold 13px system-ui';g.fillStyle='#fff';
   const mid=mix(s.a,s.b,.5);g.fillText((d.note||midiName(d.midi))+' · '+d.type,mid.x,mid.y+24);
 }
