@@ -24,7 +24,7 @@ button{font:inherit;border:0;border-radius:24px;padding:12px 16px;background:#ff
 <script type="module">
 const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
 let W,H,ac,out,recordAudio,recorder=null,recordChunks=[],recording=false,hl,faceDetector=null,faceBox=null,faceBoxAt=0,lastFaceDetect=0,recordCanvas=null,recordCtx=null,strings=[],draft=null,hands=[],nid=0,nextStringColor=0,facing='environment',started=false,prevT=0,fps=0;
-function size(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0)}
+function size(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0);if(recordCanvas){recordCanvas.width=W*d;recordCanvas.height=H*d}}
 addEventListener('resize',size);size();
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
 const mix=(a,b,u)=>({x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u});
