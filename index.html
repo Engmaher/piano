@@ -63,14 +63,18 @@ function sweep(p,q,s){
 }
 const trash=()=>({x:W/2,y:115});
 function grabAt(p){
-  for(const s of [...strings].reverse()){
-    if(dist(p,s.a)<45)return {s,mode:'a'};
-    if(dist(p,s.b)<45)return {s,mode:'b'};
-    const dx=s.b.x-s.a.x, dy=s.b.y-s.a.y;
-    const t=Math.max(0,Math.min(1,((p.x-s.a.x)*dx+(p.y-s.a.y)*dy)/(dx*dx+dy*dy||1)));
-    if(dist(p,mix(s.a,s.b,t))<30)return {s,mode:'move',last:p};
+  let best=null,bestD=Infinity;
+  for(const s of strings){
+    const dx=s.b.x-s.a.x,dy=s.b.y-s.a.y,len2=dx*dx+dy*dy;
+    const rawT=len2?((p.x-s.a.x)*dx+(p.y-s.a.y)*dy)/len2:0;
+    const t=Math.max(0,Math.min(1,rawT));
+    const q=mix(s.a,s.b,t),d=dist(p,q);
+    let mode='move',limit=30;
+    if(rawT<=0){mode='a';limit=45}
+    else if(rawT>=1){mode='b';limit=45}
+    if(d<limit&&d<bestD){best={s,mode,...(mode==='move'?{last:p}:{})};bestD=d}
   }
-  return null;
+  return best;
 }
 function apply(h){
   const gr=h.grab;
