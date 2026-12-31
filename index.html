@@ -171,7 +171,7 @@ function track(res){
   candidates.sort((a,b)=>a.cost-b.cost);
   const matched=new Map();
   for(const c of candidates){
-    if(c.gate>Math.max(85,Math.min(190,diagonal*.17))||matched.has(c.i)||used.has(c.j))continue;
+    if(c.gate>Math.max(150,Math.min(280,diagonal*.28))||matched.has(c.i)||used.has(c.j))continue;
     matched.set(c.i,c.j);used.add(c.j);
   }
   detections.forEach((lm,i)=>{
@@ -196,8 +196,9 @@ function track(res){
     // Use normalized image landmarks for pinch geometry. World landmarks are
     // optional in MediaPipe results and must never decide whether a hand exists.
     const palm=Math.max(dist(lm[0],lm[9]),dist(lm[5],lm[17])*1.4,.0001);
-    const thumbTucked=thumbFoldedIntoPalm(lm,palm);
-    const pinch=thumbTucked?Infinity:dist(lm[4],lm[8])/palm;
+    // Keep pinch detection independent from thumb-fold heuristics; those
+    // heuristics were suppressing valid thumb-index pinches at common angles.
+    const pinch=dist(lm[4],lm[8])/palm;
     const close=pinch<.30, hold=pinch<.43;
     if(h.on?hold:close){
       h.off=0;h.onCount=(h.onCount||0)+1;
@@ -275,7 +276,7 @@ function draw(){
     try{
       const now=performance.now();
       track(hl.detectForVideo(v,now));
-      if(faceDetector&&now-lastFaceDetect>=100){
+      if(faceBlurEnabled&&faceDetector&&now-lastFaceDetect>=200){
         lastFaceDetect=now;
         try{
           const faceResult=faceDetector.detectForVideo(v,now);
@@ -391,12 +392,25 @@ function stopRecording(){
   catch(e){$('msg').textContent='تعذر إنهاء التسجيل: '+e.message;}
 }
 $('record').onclick=()=>recording?stopRecording():startRecording();
-$('faceBlur').onclick=()=>{
-  faceBlurEnabled=!faceBlurEnabled;
+$('faceBlur').onclick=async()=>{
+  const enable=!faceBlurEnabled;
+  if(enable&&!faceDetector){
+    $('msg').textContent='جارٍ تشغيل كاشف الوجه…';
+    try{
+      const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+      const m=await import(base+'/vision_bundle.mjs');
+      const files=await m.FilesetResolver.forVisionTasks(base+'/wasm');
+      const model='https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
+      faceDetector=await m.FaceDetector.createFromOptions(files,{baseOptions:{delegate:'CPU',modelAssetPath:model},runningMode:'VIDEO',minDetectionConfidence:.45});
+      faceStatus='كاشف الوجه جاهز';
+    }catch(e){faceDetector=null;$('msg').textContent='تعذّر تشغيل كاشف الوجه: '+e.message;return}
+  }
+  faceBlurEnabled=enable;
+  faceBox=null;faceBoxAt=0;lastFaceDetect=0;
   $('faceBlur').textContent='تمويه الوجه: '+(faceBlurEnabled?'مفعّل':'متوقف');
   $('faceBlur').classList.toggle('active',faceBlurEnabled);
   $('faceBlur').setAttribute('aria-pressed',String(faceBlurEnabled));
-  $('msg').textContent=faceBlurEnabled?'التمويه مفعّل — لن يبدأ التسجيل حتى يُكتشف الوجه':'تمويه الوجه متوقف';
+  $('msg').textContent=faceBlurEnabled?'التمويه مفعّل — انتظر اكتشاف الوجه':'تمويه الوجه متوقف';
 };
 $('notes').querySelectorAll('[data-note]').forEach(button=>{
   button.onclick=()=>{
@@ -440,10 +454,10 @@ $('go').onclick=async()=>{
     });
     hl=await make('GPU').catch(()=>make('CPU'));
     const faceModel='https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
-    const makeFace=delegate=>m.FaceDetector.createFromOptions(files,{baseOptions:{delegate,modelAssetPath:faceModel},runningMode:'VIDEO',minDetectionConfidence:.5});
-    try{faceDetector=await makeFace('GPU').catch(()=>makeFace('CPU'));faceStatus='كاشف الوجه جاهز';}
-    catch(faceError){faceDetector=null;faceStatus='كاشف الوجه غير متاح';}
-    $('msg').textContent='تتبع اليد جاهز — '+faceStatus;
+    // Face detection is initialized only when privacy mode is requested.
+    // Keeping it out of the hand-tracking startup avoids competing GPU tasks.
+    faceDetector=null;faceStatus='تمويه الوجه متوقف';
+    $('msg').textContent='تتبع اليد جاهز';
   }catch(e){$('msg').textContent='خطأ: '+e.message}
 };
 </script>
