@@ -93,7 +93,8 @@ function release(h){
   }
   h.on=false;h.grab=null;h.free=false;h.hist=[];
 }
-// Only the index fingertip can pluck strings; other fingers are ignored.\nconst TIPS=[8];
+// Only the index fingertip can pluck strings; other fingers are ignored.
+const TIPS=[8];
 function track(res){
   const now=performance.now(), mirror=facing==='user';
   const k=Math.max(W/v.videoWidth,H/v.videoHeight);
@@ -146,8 +147,13 @@ function track(res){
     next.push(h);
   });
   rest.forEach(h=>{
+    // A temporarily lost hand must not resume an old drag from a new camera position.
+    if(!h.lost&&h.on){
+      if(h.free&&draft)draft.cancelled=true;
+      h.on=false;h.grab=null;h.free=false;h.off=0;h.onCount=0;h.hist=[];
+    }
     h.old=null;h.lost=true;
-    if(now-h.t<350)next.push(h);else if(h.on)release(h);
+    if(now-h.t<350)next.push(h);
   });
   hands=next;
   hands.forEach(h=>{if(h.grab&&h.on&&!h.lost)apply(h)});
@@ -160,7 +166,7 @@ function track(res){
       if(h){if(!h.off)draft[end]=h.pin;held=true}
     });
     if(!held){
-      if(dist(draft.a,draft.b)>50){
+      if(!draft.cancelled&&dist(draft.a,draft.b)>50){
         const s={a:draft.a,b:draft.b,times:[],hit:0,u:.5};
         strings.push(s);pluck(s,.5);
       }
