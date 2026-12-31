@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>بيانو الهوا</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:system-ui,sans-serif}
+video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+canvas{touch-action:none}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;justify-content:center;padding:10px 10px calc(10px + env(safe-area-inset-bottom))}
+button{font:inherit;border:0;border-radius:24px;padding:10px 18px;background:#000a;color:#fff}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#111c3a;text-align:center;padding:24px}
+#start button{background:#ffd166;color:#111;font-weight:700}
+#msg{position:fixed;top:env(safe-area-inset-top);left:0;right:0;text-align:center;padding:8px;text-shadow:0 1px 3px #000;pointer-events:none}
+</style>
+</head>
+<body>
+<video id="v" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+<div id="msg"></div>
+<div id="bar"><button id="undo">حذف آخر وتر</button><button id="clear">مسح الكل</button></div>
+<div id="start">
+  <h1>بيانو الهوا</h1>
+  <p>اقرص بإصبعيك واسحب حتى تسوي وتر، ومرر سبابتك عليه حتى تعزف.<br>الوتر الطويل صوته غليظ، والقصير صوته حاد.</p>
+  <button id="go">شغّل الكاميرا الخلفية</button>
+</div>
+<script type="module">
+const $ = id => document.getElementById(id);
+const v = $('v'), c = $('c'), g = c.getContext('2d');
+let W, H, ac, out, landmarker, lastTime = -1;
+let strings = [], hands = [], draft = null, touch = null;
+const prevTip = [], pinched = [];
+
+function resize(){
+  const d = devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  c.width = W*d; c.height = H*d; g.setTransform(d,0,0,d,0,0);
+}
+addEventListener('resize', resize); resize();
+
+// white piano keys C2..C6
+const NAMES = ['دو','ري','مي','فا','صول','لا','سي'], SEMI = [0,2,4,5,7,9,11];
+const TYPES = [['باص',0,'#ef476f'],['تينور',7,'#f78c3b'],['وسط',14,'#ffd166'],['سوبرانو',21,'#06d6a0']];
+function describe(s){
+  const len = Math.hypot(s.b.x-s.a.x, s.b.y-s.a.y);
+  const t = Math.min(1, Math.max(0, (len-50) / (Math.hypot(W,H)*.75-50)));
+  const k = Math.round((1-t)*28);
+  const oct = 2 + Math.floor(k/7), i = k%7;
+  const type = [...TYPES].reverse().find(x => k >= x[1]);
+  return {name:`${NAMES[i]} ${oct}`, type:type[0], color:type[2], midi:12*(oct+1)+SEMI[i]};
+}
+
+function piano(midi){
+  if(!ac) return;
+  const f = 440*2**((midi-69)/12), now = ac.currentTime;
+  const dur = Math.max(1.2, 4 - (midi-36)/18);
+  [1,.5,.28,.14,.08,.05].forEach((amp,i) => {
+    const n = i+1, o = ac.createOscillator(), a = ac.createGain();
+    o.frequency.value = f*n*Math.sqrt(1+.0004*n*n);
+    a.gain.setValueAtTime(0, now);
+    a.gain.linearRampToValueAtTime(amp*.3, now+.005);
+    a.gain.exponentialRampToValueAtTime(.0001, now+dur/(1+i*.5));
+    o.connect(a).connect(out); o.start(now); o.stop(now+dur);
+  });
+}
+
+function addString(a,b){
+  if(Math.hypot(b.x-a.x,b.y-a.y) < 50) return;
+  const s = {a:{...a}, b:{...b}, hit:performance.now()};
+  strings.push(s); if(strings.length > 16) strings.shift();
+  piano(describe(s).midi);
+}
+function pluck(s){
+  if(performance.now()-s.hit < 180) return;
+  s.hit = performance.now(); piano(describe(s).midi);
+}
+function crosses(p,q,a,b){
+  const side = (a,b,p) => Math.sign((b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x));
+  return side(a,b,p) !== side(a,b,q) && side(p,q,a) !== side(p,q,b);
+}
+function play(from,to){ for(const s of strings) if(crosses(from,to,s.a,s.b)) pluck(s); }
+
+function track(result){
+  const scale = Math.max(W/v.videoWidth, H/v.videoHeight);
+  const ox = (W-v.videoWidth*scale)/2, oy = (H-v.videoHeight*scale)/2;
+  const pt = l => ({x:l.x*v.videoWidth*scale+ox, y:l.y*v.videoHeight*scale+oy});
+  hands = result.landmarks.map((lm,i) => {
+    const p = lm.map(pt), thumb = p[4], tip = p[8];
+    const size = Math.hypot(p[9].x-p[0].x, p[9].y-p[0].y) || 1;
+    const r = Math.hypot(thumb.x-tip.x, thumb.y-tip.y)/size;
+    pinched[i] = pinched[i] ? r < .55 : r < .3;
+    return {tip, mid:{x:(thumb.x+tip.x)/2, y:(thumb.y+tip.y)/2}, pinch:pinched[i]};
+  });
+  const pins = hands.filter(h => h.pinch);
+  if(pins.length === 2) draft = {a:pins[0].mid, b:pins[1].mid, two:true};
+  else if(pins.length === 1 && !draft?.two) draft = {a:draft?.a || pins[0].mid, b:pins[0].mid};
+  else if(draft){ addString(draft.a, draft.b); draft = null; }
+  hands.forEach((h,i) => {
+    if(!h.pinch && !draft && prevTip[i]) play(prevTip[i], h.tip);
+    prevTip[i] = h.pinch ? null : h.tip;
+  });
+  prevTip.length = pinched.length = hands.length;
+}
+
+function line(a,b,color,w){
+  g.strokeStyle = color; g.lineWidth = w; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(a.x,a.y); g.lineTo(b.x,b.y); g.stroke();
+}
+function label(s){
+  const d = describe(s), x = (s.a.x+s.b.x)/2, y = (s.a.y+s.b.y)/2;
+  const text = `${d.name} - ${d.type}`;
+  g.font = 'bold 16px system-ui'; g.textAlign = 'center'; g.direction = 'rtl';
+  const w = g.measureText(text).width+16;
+  g.fillStyle = '#000b'; g.fillRect(x-w/2, y-32, w, 24);
+  g.fillStyle = d.color; g.fillText(text, x, y-14);
+}
+function draw(){
+  requestAnimationFrame(draw);
+  if(landmarker && v.readyState >= 2 && v.currentTime !== lastTime){
+    lastTime = v.currentTime;
+    track(landmarker.detectForVideo(v, performance.now()));
+  }
+  g.clearRect(0,0,W,H);
+  const now = performance.now();
+  for(const s of strings){
+    const age = (now-s.hit)/900, amp = age < 1 ? (1-age)*12 : 0;
+    const dx = s.b.x-s.a.x, dy = s.b.y-s.a.y, len = Math.hypot(dx,dy), o = Math.sin(now/18)*amp*2;
+    g.strokeStyle = describe(s).color; g.lineWidth = 3 + amp/4;
+    g.beginPath(); g.moveTo(s.a.x,s.a.y);
+    g.quadraticCurveTo((s.a.x+s.b.x)/2 - dy/len*o, (s.a.y+s.b.y)/2 + dx/len*o, s.b.x, s.b.y);
+    g.stroke(); label(s);
+  }
+  if(draft){ line(draft.a, draft.b, '#fff', 3); label(draft); }
+  for(const h of hands){
+    g.fillStyle = h.pinch ? '#ffd166' : '#fff';
+    const p = h.pinch ? h.mid : h.tip;
+    g.beginPath(); g.arc(p.x,p.y,8,0,7); g.fill();
+  }
+}
+
+// touch: drag on empty space makes a string, swiping across one plays it
+const at = e => ({x:e.clientX, y:e.clientY});
+function near(p){
+  return strings.some(s => {
+    const dx=s.b.x-s.a.x, dy=s.b.y-s.a.y;
+    const t=Math.max(0,Math.min(1,((p.x-s.a.x)*dx+(p.y-s.a.y)*dy)/(dx*dx+dy*dy)));
+    const hit = Math.hypot(p.x-s.a.x-t*dx, p.y-s.a.y-t*dy) < 24;
+    if(hit) pluck(s);
+    return hit;
+  });
+}
+c.onpointerdown = e => { const p = at(e); touch = {start:p, last:p, playing:near(p)}; };
+c.onpointermove = e => {
+  if(!touch) return;
+  const p = at(e);
+  if(touch.playing) play(touch.last, p); else draft = {a:touch.start, b:p};
+  touch.last = p;
+};
+c.onpointerup = c.onpointercancel = () => {
+  if(touch && !touch.playing && draft){ addString(draft.a, draft.b); draft = null; }
+  touch = null;
+};
+$('undo').onclick = () => strings.pop();
+$('clear').onclick = () => strings = [];
+
+$('go').onclick = async () => {
+  ac = new (window.AudioContext || window.webkitAudioContext)(); ac.resume();
+  out = ac.createDynamicsCompressor(); out.connect(ac.destination);
+  $('msg').textContent = 'جاري التشغيل…';
+  try{
+    v.srcObject = await navigator.mediaDevices.getUserMedia({audio:false,
+      video:{facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:720}}});
+    await v.play();
+  }catch(e){
+    $('msg').textContent = 'الكاميرا ما اشتغلت. افتح الصفحة برابط https واسمح للكاميرا.';
+    $('start').style.zIndex = 0; $('msg').style.zIndex = 2; return;
+  }
+  $('start').remove();
+  draw();
+  $('msg').textContent = 'جاري تحميل تتبع اليد…';
+  try{
+    const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const m = await import(base + '/vision_bundle.mjs');
+    const files = await m.FilesetResolver.forVisionTasks(base + '/wasm');
+    landmarker = await m.HandLandmarker.createFromOptions(files, {
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
+      runningMode:'VIDEO', numHands:2
+    });
+    $('msg').textContent = '';
+  }catch(e){
+    $('msg').textContent = 'تتبع اليد ما تحمّل. تأكد من الإنترنت، وتكدر تعزف باللمس.';
+  }
+};
+</script>
+</body>
+</html>
