@@ -127,14 +127,13 @@ function track(res){
         h.t=now;
       }
     }
-    // Pinch uses only thumb tip [4] and index tip [8].
+    // Robust thumb-index pinch. Ignore all other fingers: strict reach
+    // gates rejected valid pinches for some hand sizes and camera angles.
+    if(!w||!w[0]||!w[4]||!w[5]||!w[8]||!w[17])return;
     const palm=Math.max(dist(w[0],w[5]),dist(w[0],w[17]),.0001);
     const pinch=dist(w[4],w[8])/palm;
-    const thumbReach=dist(w[4],w[5])/palm;
-    const indexReach=dist(w[8],w[5])/palm;
-    const geometryOK=thumbReach>.18&&indexReach>.22;
-    const close=geometryOK&&pinch<.22;
-    const hold=geometryOK&&pinch<.34;
+    const close=pinch<.30;
+    const hold=pinch<.43;
     if(h.on?hold:close){
       h.off=0;h.onCount=(h.onCount||0)+1;
       h.pin=mix(h.p[4],h.p[8],.5);
