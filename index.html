@@ -90,42 +90,40 @@ const trash=()=>({x:W/2,y:115});
 function grabAt(p){
   let best=null,bestD=Infinity;
   for(const s of strings){
-    if(hands.some(h=>h.grab?.s===s&&h.grab.mode==='move'))continue;
     const da=dist(p,s.a), db=dist(p,s.b);
-    if(Math.min(da,db)<=48){
+    if(Math.min(da,db)<=42){
       const mode=da<=db?'a':'b', d=Math.min(da,db);
       if(d<bestD){best={s,mode};bestD=d}
-      continue;
     }
-    const dx=s.b.x-s.a.x,dy=s.b.y-s.a.y,len2=dx*dx+dy*dy;
-    const t=len2?Math.max(0,Math.min(1,((p.x-s.a.x)*dx+(p.y-s.a.y)*dy)/len2)):0;
-    const d=dist(p,mix(s.a,s.b,t));
-    if(d<30&&d<bestD){best={s,mode:'move',last:p};bestD=d}
   }
   return best;
 }
 function apply(h){
   const gr=h.grab;
-  if(gr.mode!=='move'){
-    const s=gr.s, before=dist(s.a,s.b);
-    if(!Number.isInteger(s.octave))s.octave=pitchForGeometry(s.a,s.b,s.letter||selectedLetter).octave;
-    gr.s[gr.mode]={x:h.pin.x,y:h.pin.y};
-    const after=dist(s.a,s.b);
-    s.octaveTravel=(s.octaveTravel||0)+(after-before);
-    while(s.octaveTravel>=20&&s.octave>1){s.octave--;s.octaveTravel-=20}
-    while(s.octaveTravel<=-20&&s.octave<6){s.octave++;s.octaveTravel+=20}
-    if((s.octave===1&&s.octaveTravel>0)||(s.octave===6&&s.octaveTravel<0))s.octaveTravel=0;
-    updateStringPitch(s);
-    return;
-  }
-  const dx=h.pin.x-gr.last.x, dy=h.pin.y-gr.last.y;
-  gr.s.a={x:gr.s.a.x+dx,y:gr.s.a.y+dy};gr.s.b={x:gr.s.b.x+dx,y:gr.s.b.y+dy};
-  gr.last=h.pin;
+  if(!gr||!['a','b'].includes(gr.mode))return;
+  // Geometry is locked unless the opposite endpoint of this same string is
+  // pinched by a second tracked hand at the same time.
+  const partner=hands.find(other=>other!==h&&other.on&&!other.lost&&!other.off&&
+    other.grab?.s===gr.s&&other.grab.mode!==gr.mode);
+  if(!partner)return;
+  const s=gr.s, before=dist(s.a,s.b);
+  if(!Number.isInteger(s.octave))s.octave=pitchForGeometry(s.a,s.b,s.letter||selectedLetter).octave;
+  s[gr.mode]={x:h.pin.x,y:h.pin.y};
+  const after=dist(s.a,s.b);
+  s.octaveTravel=(s.octaveTravel||0)+(after-before);
+  while(s.octaveTravel>=20&&s.octave>1){s.octave--;s.octaveTravel-=20}
+  while(s.octaveTravel<=-20&&s.octave<6){s.octave++;s.octaveTravel+=20}
+  if((s.octave===1&&s.octaveTravel>0)||(s.octave===6&&s.octaveTravel<0))s.octaveTravel=0;
+  updateStringPitch(s);
 }
 function release(h){
   if(h.grab){
+    const heldString=h.grab.s;
     apply(h);
-    if(dist(h.pin,trash())<60)strings=strings.filter(s=>s!==h.grab.s);
+    if(dist(h.pin,trash())<60)strings=strings.filter(s=>s!==heldString);
+    // Releasing either endpoint cancels the paired edit; the other hand must
+    // release and re-grab before geometry can be changed again.
+    hands.forEach(other=>{if(other!==h&&other.grab?.s===heldString){other.grab=null;other.free=false}});
   }else if(draft){
     const i=draft.ids.indexOf(h.id);
     if(i>=0)draft[i?'b':'a']=h.pin;
