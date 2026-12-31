@@ -7,62 +7,46 @@
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:system-ui}
 video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
-video{filter:brightness(.75)}
-button{font:inherit;border:0;border-radius:24px;padding:12px 16px;background:#ffd166;color:#111}
-#go{position:fixed;top:45%;left:25%;width:50%}
-#bar{position:fixed;bottom:24px;width:100%;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:0 8px;box-sizing:border-box;z-index:4}#bar button{padding:10px 13px;font-size:13px}#bar button.active{background:#06d6a0;color:#061b16}#notes{position:fixed;top:82px;left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:4;direction:ltr}#notes button{min-width:38px;padding:9px 11px;font-weight:700;background:#ffffffdd}#notes button.active{background:#06d6a0;color:#061b16}#msg{z-index:2}#go{z-index:3}
-#msg{position:fixed;top:45px;width:100%;text-align:center;font-size:13px;pointer-events:none}
+#rc{inset:auto;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none}
+button{font:inherit;border:0;border-radius:24px;padding:10px 13px;background:#ffd166;color:#111}
+#go{position:fixed;top:45%;left:25%;width:50%;z-index:3}
+#bar{position:fixed;bottom:24px;width:100%;display:flex;gap:8px;justify-content:center;z-index:4}
+#notes{position:fixed;top:82px;left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:4;direction:ltr}
+#notes button{min-width:38px;font-weight:700;background:#fffd}
+#notes button.active,#record.active{background:#06d6a0}
+#save{position:fixed;bottom:80px;left:25%;width:50%;background:#06d6a0;z-index:5}
+#msg{position:fixed;top:45px;width:100%;text-align:center;font-size:13px;pointer-events:none;z-index:2}
 </style>
 </head>
 <body>
 <video id="v" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
+<canvas id="rc"></canvas>
 <div id="msg">ثبّت الموبايل حتى تفرغ إيديك الثنتين</div>
 <button id="go">ابدأ</button>
-<div id="notes" aria-label="اختيار الحرف الموسيقي"><button data-note="A">A</button><button data-note="B">B</button><button data-note="C" class="active">C</button><button data-note="D">D</button><button data-note="E">E</button><button data-note="F">F</button><button data-note="G">G</button></div>
-<div id="bar"><button id="flip">كاميرا أمامية</button><button id="clear">مسح الكل</button><button id="faceBlur" aria-pressed="false">تمويه الوجه: متوقف</button><button id="record">بدء التسجيل</button></div>
+<div id="notes"><button>A</button><button>B</button><button class="active">C</button><button>D</button><button>E</button><button>F</button><button>G</button></div>
+<button id="save" hidden>حفظ الفيديو</button>
+<div id="bar"><button id="flip">كاميرا أمامية</button><button id="clear">مسح الكل</button><button id="record">بدء التسجيل</button></div>
 <script type="module">
-const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
-let W,H,ac,out,recordAudio,recorder=null,recordChunks=[],recording=false,recordingStartedAt=0,recordingElapsed=0,hl,faceDetector=null,faceBox=null,faceBoxAt=0,lastFaceDetect=0,faceStatus='جارٍ تحميل كاشف الوجه',recordCanvas=null,recordCtx=null,recordStream=null,strings=[],draft=null,hands=[],nid=0,nextStringColor=0,facing='environment',started=false,prevT=0,fps=0;
-function size(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0);if(recordCanvas){recordCanvas.width=W*d;recordCanvas.height=H*d}}
+const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d'), rc=$('rc'), rg=rc.getContext('2d');
+let W,H,ac,out,dest,hl,recorder,recStream,recStart=0,file,msgHold=0,strings=[],draft=null,hands=[],nid=0,colorN=0,facing='environment',started=false,last=-1,letter='C';
+function size(){const d=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0)}
 addEventListener('resize',size);size();
-const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
+const say=t=>{$('msg').textContent=t;msgHold=performance.now()+4000};
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const mix=(a,b,u)=>({x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u});
 const alpha=(cut,dt)=>1/(1+1/(6.283*cut*dt));
-const NAMES=['دو','ري','مي','فا','صول','لا','سي'], SEMI=[0,2,4,5,7,9,11];
-const TIPS=[8]; // Only the index fingertip plucks air strings.
-const FINGER_TIP_COLORS={4:'#ff4d6d',8:'#00e5ff'};
-const TYPES=[['Soprano',28,'#06d6a0'],['Alto',21,'#ffd166'],['Tenor',14,'#f78c3b'],['Bass',7,'#ef476f']];
-const NEON_COLORS=['#00F5FF','#FF2BD6','#B6FF00','#FF6A00','#7C4DFF','#00FF85','#FF3B5C','#FFD600'];
-const LETTERS=['A','B','C','D','E','F','G'];
-const LETTER_SEMITONES={A:9,B:11,C:0,D:2,E:4,F:5,G:7};
-let selectedLetter='C';
-let faceBlurEnabled=false;
-function pitchForGeometry(a,b,letter=selectedLetter,octaveOverride=null){
-  // Initial octave is based on string length; while dragging, the octave is
-  // stepped in stable 40px length increments instead of remapped to the screen.
-  const diagonal=Math.hypot(W,H);
-  const min=Math.max(65,diagonal*.08), max=Math.max(min+1,diagonal*.68);
+const TYPES=[['Soprano','#06d6a0'],['Alto','#ffd166'],['Tenor','#f78c3b'],['Bass','#ef476f']];
+const NEON=['#00F5FF','#FF2BD6','#B6FF00','#FF6A00','#7C4DFF','#00FF85','#FF3B5C','#FFD600'];
+const SEMIS={A:9,B:11,C:0,D:2,E:4,F:5,G:7};
+function pitch(a,b,l=letter,fixed){
+  const diag=Math.hypot(W,H), min=Math.max(65,diag*.08), max=Math.max(min+1,diag*.68);
   const t=Math.max(0,Math.min(1,(dist(a,b)-min)/(max-min)));
-  const octave=Number.isInteger(octaveOverride)?Math.max(1,Math.min(6,octaveOverride)):6-Math.round(t*5);
-  const angle=Math.atan2(b.y-a.y,b.x-a.x);
-  const sharp=angle < -Math.PI/15; // 12-degree threshold on the left-leaning side only.
-  const semitone=(LETTER_SEMITONES[letter]??0)+(sharp?1:0);
-  const midi=(octave+1)*12+semitone;
+  const octave=Number.isInteger(fixed)?Math.max(1,Math.min(6,fixed)):6-Math.round(t*5);
+  const sharp=Math.atan2(b.y-a.y,b.x-a.x)<-Math.PI/15;
   const band=octave>=6?0:octave>=4?1:octave>=3?2:3;
-  return {midi,type:TYPES[band][0],color:TYPES[band][2],note:letter+(sharp?'#':'')+octave,letter,sharp,octave};
+  return {midi:(octave+1)*12+SEMIS[l]+(sharp?1:0),type:TYPES[band][0],color:TYPES[band][1],note:l+(sharp?'#':'')+octave,letter:l,octave};
 }
-function info(s){
-  if(s.type&&Number.isFinite(s.midi))return {type:s.type,midi:s.midi,color:s.color,note:s.note||midiName(s.midi),letter:s.letter,sharp:s.sharp,octave:s.octave};
-  return pitchForGeometry(s.a,s.b,s.letter||selectedLetter);
-}
-function updateStringPitch(s){
-  const fixedColor=s.stringColor||s.color;
-  Object.assign(s,pitchForGeometry(s.a,s.b,s.letter||selectedLetter,s.octave));
-  if(fixedColor)s.color=fixedColor;
-}
-const keyName=k=>NAMES[k%7]+(2+Math.floor(k/7));
-const midiName=m=>['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][m%12]+(Math.floor(m/12)-1);
 function playMidi(midi){
   if(!ac)return;
   ac.resume();
@@ -76,145 +60,98 @@ function playMidi(midi){
     o.connect(a).connect(out);o.start(t);o.stop(end);
   });
 }
-function note(k){playMidi(12*(3+Math.floor(k/7))+SEMI[k%7])}
-function pluck(s,u){
-  const d=info(s), now=performance.now();
-  if(now-(s.lastPluck||0)<220)return;
-  s.lastPluck=s.hit=now;s.u=u;playMidi(d.midi);
-}
 function sweep(p,q,s){
   const r={x:q.x-p.x,y:q.y-p.y}, e={x:s.b.x-s.a.x,y:s.b.y-s.a.y}, den=r.x*e.y-r.y*e.x;
   if(!den)return;
-  const x=s.a.x-p.x, y=s.a.y-p.y, t=(x*e.y-y*e.x)/den, u=(x*r.y-y*r.x)/den;
-  if(t>=0&&t<=1&&u>=0&&u<=1)pluck(s,u);
+  const x=s.a.x-p.x, y=s.a.y-p.y, t=(x*e.y-y*e.x)/den, u=(x*r.y-y*r.x)/den, now=performance.now();
+  if(t<0||t>1||u<0||u>1||now-s.hit<220)return;
+  s.hit=now;s.u=u;playMidi(s.midi);
 }
-const trash=()=>({x:W/2,y:115});
-function grabAt(p,pending=[]){
-  let best=null,bestD=Infinity;
-  const activeHands=hands.concat(pending);
+const trash=()=>({x:W/2,y:165});
+function grabAt(p,pending){
+  let best=null,bestD=42;
   for(const s of strings){
-    const da=dist(p,s.a), db=dist(p,s.b);
-    const mode=da<=db?'a':'b', d=Math.min(da,db);
-    const alreadyHeld=activeHands.some(h=>h.on&&h.grab?.s===s&&h.grab.mode===mode);
-    if(d<=42&&!alreadyHeld&&d<bestD){best={s,mode};bestD=d}
+    const da=dist(p,s.a), db=dist(p,s.b), mode=da<=db?'a':'b', d=Math.min(da,db);
+    const held=hands.concat(pending).some(h=>h.on&&h.grab?.s===s&&h.grab.mode===mode);
+    if(d<=bestD&&!held){best={s,mode};bestD=d}
   }
   return best;
 }
 function apply(h){
   const gr=h.grab;
-  if(!gr||!['a','b'].includes(gr.mode))return;
-  // Geometry is locked unless the opposite endpoint of this same string is
-  // pinched by a second tracked hand at the same time.
-  const partner=hands.find(other=>other!==h&&other.on&&!other.lost&&!other.off&&
-    other.grab?.s===gr.s&&other.grab.mode!==gr.mode);
-  if(!partner)return;
-  const s=gr.s, before=dist(s.a,s.b);
-  if(!Number.isInteger(s.octave))s.octave=pitchForGeometry(s.a,s.b,s.letter||selectedLetter).octave;
-  s[gr.mode]={x:h.pin.x,y:h.pin.y};
-  const after=dist(s.a,s.b);
-  s.octaveTravel=(s.octaveTravel||0)+(after-before);
-  while(s.octaveTravel>=20&&s.octave>1){s.octave--;s.octaveTravel-=20}
-  while(s.octaveTravel<=-20&&s.octave<6){s.octave++;s.octaveTravel+=20}
-  if((s.octave===1&&s.octaveTravel>0)||(s.octave===6&&s.octaveTravel<0))s.octaveTravel=0;
-  updateStringPitch(s);
+  if(!gr)return;
+  const s=gr.s;
+  if(!hands.some(o=>o!==h&&o.on&&!o.lost&&!o.off&&o.grab?.s===s&&o.grab.mode!==gr.mode))return;
+  const before=dist(s.a,s.b);
+  s[gr.mode]={...h.pin};
+  s.travel=(s.travel||0)+dist(s.a,s.b)-before;
+  while(s.travel>=20&&s.octave>1){s.octave--;s.travel-=20}
+  while(s.travel<=-20&&s.octave<6){s.octave++;s.travel+=20}
+  if((s.octave===1&&s.travel>0)||(s.octave===6&&s.travel<0))s.travel=0;
+  const color=s.color;
+  Object.assign(s,pitch(s.a,s.b,s.letter,s.octave),{color});
 }
 function release(h){
   if(h.grab){
-    const heldString=h.grab.s;
+    const s=h.grab.s;
     apply(h);
-    if(dist(h.pin,trash())<60)strings=strings.filter(s=>s!==heldString);
-    // Releasing either endpoint cancels the paired edit; the other hand must
-    // release and re-grab before geometry can be changed again.
-    hands.forEach(other=>{if(other!==h&&other.grab?.s===heldString){other.grab=null;other.free=false}});
+    if(dist(h.pin,trash())<60)strings=strings.filter(x=>x!==s);
+    hands.forEach(o=>{if(o!==h&&o.grab?.s===s){o.grab=null;o.free=false}});
   }else if(draft){
     const i=draft.ids.indexOf(h.id);
     if(i>=0)draft[i?'b':'a']=h.pin;
   }
   h.on=false;h.grab=null;h.free=false;
 }
-
-function thumbFoldedIntoPalm(lm,palm){
-  // Ignore thumb-based gestures when the thumb tip is tucked into the palm.
-  // This does not disable index-finger plucking.
-  return dist(lm[4],lm[9])/palm < .38 && dist(lm[4],lm[5])/palm < .55;
+function extended(p){
+  const ax=p[5].x-p[6].x, ay=p[5].y-p[6].y, bx=p[7].x-p[6].x, by=p[7].y-p[6].y;
+  return (ax*bx+ay*by)/(Math.hypot(ax,ay)*Math.hypot(bx,by)||1)<-.82;
 }
-function indexFingerExtended(p){
-  const ax=p[5].x-p[6].x, ay=p[5].y-p[6].y;
-  const bx=p[7].x-p[6].x, by=p[7].y-p[6].y;
-  const denom=Math.hypot(ax,ay)*Math.hypot(bx,by)||1;
-  const angle=Math.acos(Math.max(-1,Math.min(1,(ax*bx+ay*by)/denom)))*180/Math.PI;
-  return angle>145;
+function cover(){
+  const k=Math.max(W/v.videoWidth,H/v.videoHeight), w=v.videoWidth*k, h=v.videoHeight*k;
+  return {x:(W-w)/2,y:(H-h)/2,w,h};
 }
 function track(res){
-  const now=performance.now(), mirror=facing==='user';
-  const k=Math.max(W/v.videoWidth,H/v.videoHeight);
-  const pt=l=>{
-    const x=l.x*v.videoWidth*k+(W-v.videoWidth*k)/2;
-    return {x:mirror?W-x:x,y:l.y*v.videoHeight*k+(H-v.videoHeight*k)/2};
-  };
-  const detections=(res.landmarks||[]).filter(lm=>Array.isArray(lm)&&lm.length>=21);
-  const rest=[...hands], next=[], used=new Set();
-  // Match detections to existing hands by wrist + palm position. Handedness is
-  // a preference, not a hard gate: MediaPipe can flip its label between frames.
-  const candidates=[];
-  const diagonal=Math.hypot(W,H);
-  detections.forEach((lm,i)=>{
-    const raw=lm.map(pt), side=res.handedness?.[i]?.[0]?.categoryName||res.handednesses?.[i]?.[0]?.categoryName||'unknown';
-    rest.forEach((h,j)=>{
-      const dt=Math.max(0,Math.min(.12,(now-h.t)/1000));
-      const predicted={x:h.p[0].x+h.d[0].x*dt*.35,y:h.p[0].y+h.d[0].y*dt*.35};
-      const wrist=dist(predicted,raw[0]), palm=dist(h.p[9],raw[9]);
-      const penalty=side!=='unknown'&&h.side!=='unknown'&&side!==h.side?diagonal*.12:0;
-      candidates.push({i,j,cost:wrist*.78+palm*.22+penalty,gate:wrist});
-    });
-  });
-  candidates.sort((a,b)=>a.cost-b.cost);
-  const matched=new Map();
-  for(const c of candidates){
-    if(c.gate>Math.max(150,Math.min(280,diagonal*.28))||matched.has(c.i)||used.has(c.j))continue;
-    matched.set(c.i,c.j);used.add(c.j);
+  const now=performance.now(), mirror=facing==='user', f=cover(), diag=Math.hypot(W,H);
+  const found=(res.landmarks||[]).filter(l=>l.length>=21).map(lm=>lm.map(l=>{const x=f.x+l.x*f.w;return {x:mirror?W-x:x,y:f.y+l.y*f.h}}));
+  const pairs=[];
+  found.forEach((raw,i)=>hands.forEach((h,j)=>{
+    const d=dist(h.p[0],raw[0]);
+    pairs.push({i,j,d,cost:d*.78+dist(h.p[9],raw[9])*.22});
+  }));
+  pairs.sort((a,b)=>a.cost-b.cost);
+  const match=new Map(), used=new Set();
+  for(const m of pairs){
+    if(m.d>Math.max(150,Math.min(280,diag*.28))||match.has(m.i)||used.has(m.j))continue;
+    match.set(m.i,m.j);used.add(m.j);
   }
-  detections.forEach((lm,i)=>{
-    const raw=lm.map(pt), side=res.handedness?.[i]?.[0]?.categoryName||res.handednesses?.[i]?.[0]?.categoryName||'unknown';
-    let h;
-    if(matched.has(i)){
-      h=rest[matched.get(i)];
-      h.side=side;
-      if(h.lost){
-        h.p=raw;h.d=raw.map(()=>({x:0,y:0}));h.old=null;h.t=now;h.lost=false;
-      }else{
-        const dt=Math.max(.001,(now-h.t)/1000);
-        h.d=h.d.map((d,j)=>mix(d,{x:(raw[j].x-h.p[j].x)/dt,y:(raw[j].y-h.p[j].y)/dt},alpha(1,dt)));
-        h.old=h.p;
-        h.p=raw.map((q,j)=>mix(h.p[j],q,alpha(1.2+.02*Math.hypot(h.d[j].x,h.d[j].y),dt)));
-        h.t=now;
-      }
-    }else{
-      h={id:++nid,side,on:false,off:0,onCount:0,p:raw,d:raw.map(()=>({x:0,y:0})),t:now,lost:false,old:null};
+  const next=[];
+  found.forEach((raw,i)=>{
+    let h=hands[match.get(i)];
+    if(!h)h={id:++nid,on:false,off:0,count:0,p:raw,d:raw.map(()=>({x:0,y:0})),old:null};
+    else if(h.lost){h.p=raw;h.d=raw.map(()=>({x:0,y:0}));h.old=null}
+    else{
+      const dt=Math.max(.001,(now-h.t)/1000);
+      h.d=h.d.map((d,j)=>mix(d,{x:(raw[j].x-h.p[j].x)/dt,y:(raw[j].y-h.p[j].y)/dt},alpha(1,dt)));
+      h.old=h.p;
+      h.p=raw.map((q,j)=>mix(h.p[j],q,alpha(1.2+.02*Math.hypot(h.d[j].x,h.d[j].y),dt)));
     }
-
-    // Use normalized image landmarks for pinch geometry. World landmarks are
-    // optional in MediaPipe results and must never decide whether a hand exists.
-    const palm=Math.max(dist(lm[0],lm[9]),dist(lm[5],lm[17])*1.4,.0001);
-    // Keep pinch detection independent from thumb-fold heuristics; those
-    // heuristics were suppressing valid thumb-index pinches at common angles.
-    const pinch=dist(lm[4],lm[8])/palm;
-    const close=pinch<.30, hold=pinch<.43;
-    if(h.on?hold:close){
-      h.off=0;h.onCount=(h.onCount||0)+1;
-      h.pin=mix(h.p[4],h.p[8],.5);
-      if(!h.on&&h.onCount>=3){h.on=true;h.grab=grabAt(h.pin,next);h.free=!h.grab}
+    h.t=now;h.lost=false;
+    const palm=Math.max(dist(raw[0],raw[9]),dist(raw[5],raw[17])*1.4,1);
+    const pinch=dist(raw[4],raw[8])/palm;
+    if(pinch<(h.on?.48:.34)){
+      h.off=0;h.count++;h.pin=mix(h.p[4],h.p[8],.5);
+      if(!h.on&&h.count>=2){h.on=true;h.grab=grabAt(h.pin,next);h.free=!h.grab}
     }else{
-      h.onCount=0;
+      h.count=0;
       if(h.on&&++h.off>=4)release(h);
     }
     next.push(h);
   });
-  rest.forEach(h=>{
-    if(used.has(rest.indexOf(h)))return;
+  hands.forEach((h,j)=>{
+    if(used.has(j))return;
     h.old=null;h.lost=true;
-    if(now-h.t<400)next.push(h);
-    else if(h.on)release(h);
+    if(now-h.t<400)next.push(h);else if(h.on)release(h);
   });
   hands=next;
   hands.forEach(h=>{if(h.grab&&h.on&&!h.lost&&!h.off)apply(h)});
@@ -223,226 +160,121 @@ function track(res){
   else if(draft){
     let held=false;
     ['a','b'].forEach((end,i)=>{
-      const h=free.find(h=>h.id===draft.ids[i]);
-      if(h){if(!h.off)draft[end]=h.pin;held=true}
+      const h=hands.find(h=>h.id===draft.ids[i]&&h.on&&h.free);
+      if(h){if(!h.off&&!h.lost)draft[end]=h.pin;held=true}
     });
     if(!held){
       if(dist(draft.a,draft.b)>50){
-        const a={...draft.a},b={...draft.b},initial=pitchForGeometry(a,b,selectedLetter);
-        const color=NEON_COLORS[nextStringColor++%NEON_COLORS.length];
-        const s={a,b,...initial,color,stringColor:color,hit:0,u:.5,lastPluck:0};
-        strings.push(s);
+        const a={...draft.a}, b={...draft.b};
+        strings.push({a,b,...pitch(a,b),color:NEON[colorN++%NEON.length],hit:-1e9,u:.5});
       }
       draft=null;
     }
   }
   hands.forEach(h=>{
-    if(h.on||!h.old||h.lost||!indexFingerExtended(h.p))return;
-    TIPS.forEach(j=>{if(j===8&&dist(h.old[j],h.p[j])<300)strings.forEach(s=>sweep(h.old[j],h.p[j],s))});
+    if(!h.on&&h.old&&!h.lost&&extended(h.p)&&dist(h.old[8],h.p[8])<300)strings.forEach(s=>sweep(h.old[8],h.p[8],s));
   });
 }
 function line(a,b,color,w){g.strokeStyle=color;g.lineWidth=w;g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke()}
 function dot(p,r,color){g.fillStyle=color;g.beginPath();g.arc(p.x,p.y,r,0,7);g.fill()}
+function text(t,p,px=13){g.font='bold '+px+'px system-ui';g.textAlign='center';g.fillStyle='#fff';g.fillText(t,p.x,p.y)}
 function show(s){
-  const d=info(s), age=performance.now()-(s.hit||-1e9);
-  const active=age>=0&&age<700, fade=active?1-age/700:0;
-  const wob=active?Math.sin(age/15)*fade*25:0;
-  const pulse=active?Math.sin(age/38)*.5+.5:0;
-  const m=mix(s.a,s.b,s.u??.5), len=dist(s.a,s.b)||1;
-  const bend={x:m.x-(s.b.y-s.a.y)/len*wob,y:m.y+(s.b.x-s.a.x)/len*wob};
-  g.save();
-  g.lineCap='round';
-  g.shadowColor=d.color;
-  g.shadowBlur=active?26+34*pulse:16;
-  g.globalAlpha=active?.45+.5*fade:.55;
-  line(s.a,bend,d.color,active?12+4*pulse:8);
-  line(bend,s.b,d.color,active?12+4*pulse:8);
-  g.globalAlpha=1;
-  g.shadowBlur=active?22+28*pulse:12;
-  line(s.a,bend,d.color,active?5+2*pulse:4);
-  line(bend,s.b,d.color,active?5+2*pulse:4);
-  g.shadowBlur=0;
-  dot(s.a,active?10+pulse*2:8,d.color);
-  dot(s.b,active?10+pulse*2:8,d.color);
+  const age=performance.now()-s.hit, fade=age<700?1-age/700:0;
+  const wob=Math.sin(age/15||0)*fade*25, m=mix(s.a,s.b,s.u), len=dist(s.a,s.b)||1;
+  const bend=fade?{x:m.x-(s.b.y-s.a.y)/len*wob,y:m.y+(s.b.x-s.a.x)/len*wob}:m;
+  g.save();g.lineCap='round';g.shadowColor=s.color;g.shadowBlur=14+30*fade;
+  line(s.a,bend,s.color,4+4*fade);line(bend,s.b,s.color,4+4*fade);
+  dot(s.a,8,s.color);dot(s.b,8,s.color);
   g.restore();
-  g.textAlign='center';g.font='bold 13px system-ui';g.fillStyle='#fff';
-  const mid=mix(s.a,s.b,.5);g.fillText((d.note||midiName(d.midi))+' · '+d.type,mid.x,mid.y+24);
+  const mid=mix(s.a,s.b,.5);text(s.note+' · '+s.type,{x:mid.x,y:mid.y+24});
 }
-const BONES=[[0,1,2,3,4],[0,5,6,7,8]];
 function draw(){
   requestAnimationFrame(draw);
+  const now=performance.now();
   if(hl&&v.readyState>=2&&v.currentTime!==last){
     last=v.currentTime;
-    try{
-      const now=performance.now();
-      track(hl.detectForVideo(v,now));
-      if(faceBlurEnabled&&faceDetector&&now-lastFaceDetect>=200){
-        lastFaceDetect=now;
-        try{
-          const faceResult=faceDetector.detectForVideo(v,now);
-          const box=faceResult.detections?.[0]?.boundingBox;
-          if(box&&Number.isFinite(box.originX)&&Number.isFinite(box.originY)&&box.width>0&&box.height>0){faceBox={originX:box.originX,originY:box.originY,width:box.width,height:box.height};faceBoxAt=now;faceStatus='الوجه مكتشف';}
-          else if(now-faceBoxAt>450){faceBox=null;faceStatus='لم يتم اكتشاف الوجه';}
-        }catch(faceError){faceBox=null;faceStatus='تعذّر كشف الوجه';faceDetector=null;}
-      }
-      fps=fps*.9+100/Math.max(1,now-prevT);prevT=now;
-      const faceInfo=faceBlurEnabled?' | الوجه: '+(faceBox&&now-faceBoxAt<450?'مكتشف':'غير مكتشف'):'';
-      const recInfo=recording?' | التسجيل '+formatDuration(performance.now()-recordingStartedAt):'';
-      $('msg').textContent='الأيدي: '+hands.filter(h=>!h.lost).length+' | السرعة: '+Math.round(fps)+faceInfo+recInfo;
-    }catch(e){$('msg').textContent='خطأ بالتتبع: '+e.message}
+    try{track(hl.detectForVideo(v,now))}catch(e){say('خطأ بالتتبع: '+e.message)}
   }
   g.clearRect(0,0,W,H);
-  if(v.readyState>=2&&v.videoWidth){
-    const scale=Math.max(W/v.videoWidth,H/v.videoHeight),dw=v.videoWidth*scale,dh=v.videoHeight*scale,dx=(W-dw)/2,dy=(H-dh)/2;
-    g.save();if(facing==='user'){g.translate(W,0);g.scale(-1,1)}
-    g.filter='brightness(.75)';g.drawImage(v,dx,dy,dw,dh);g.filter='none';g.restore();
+  if(v.videoWidth){
+    const f=cover();
+    g.save();
+    if(facing==='user'){g.translate(W,0);g.scale(-1,1)}
+    g.drawImage(v,f.x,f.y,f.w,f.h);
+    g.restore();
+    g.fillStyle='#0004';g.fillRect(0,0,W,H);
   }
   strings.forEach(show);
-  if(draft)show({a:draft.a,b:draft.b,hit:0});
-  if(hands.some(h=>h.grab)){
-    const t=trash();dot(t,42,'#e63946cc');
-    g.fillStyle='#fff';g.textAlign='center';g.font='bold 16px system-ui';g.fillText('حذف',t.x,t.y+6);
-  }
+  if(draft)show({...pitch(draft.a,draft.b),a:draft.a,b:draft.b,hit:-1e9,u:.5});
+  if(hands.some(h=>h.grab)){const t=trash();dot(t,42,'#e63946cc');text('حذف',{x:t.x,y:t.y+6},16)}
   hands.forEach(h=>{
     if(h.lost)return;
-    BONES.forEach(b=>b.slice(1).forEach((j,n)=>line(h.p[b[n]],h.p[j],'#ffffff77',1)));
-    [4,8].forEach(j=>dot(h.p[j],6,FINGER_TIP_COLORS[j]));
+    g.lineCap='round';
+    [[2,3],[3,4],[5,6],[6,7],[7,8]].forEach(([i,j])=>line(h.p[i],h.p[j],'#ffffff77',1));
+    dot(h.p[4],6,'#ff4d6d');dot(h.p[8],6,'#00e5ff');
   });
-  if(recording){
-    const faceState=faceBlurEnabled?' | الوجه: '+(faceBox&&performance.now()-faceBoxAt<450?'مكتشف':'تمويه احتياطي'):'';
-    $('msg').textContent='جاري التسجيل '+formatDuration(performance.now()-recordingStartedAt)+faceState;
-  }
-  paintRecordingFrame();
-}
-function paintRecordingFrame(){
-  if(!recording||!recordCtx||!recordCanvas)return;
-  recordCtx.clearRect(0,0,recordCanvas.width,recordCanvas.height);
-  recordCtx.drawImage(c,0,0);
-  if(faceBlurEnabled){
-    const fresh=faceBox&&performance.now()-faceBoxAt<450;
-    if(!fresh){
-      // Fail closed: never export an unblurred frame while face privacy is on.
-      recordCtx.save();recordCtx.filter='blur(26px)';recordCtx.drawImage(c,0,0);recordCtx.restore();
-    }else if(v.videoWidth&&v.videoHeight){
-      const d=recordCanvas.width/Math.max(1,W);
-      const scale=Math.max(W/v.videoWidth,H/v.videoHeight);
-      const dw=v.videoWidth*scale,dh=v.videoHeight*scale,dx=(W-dw)/2,dy=(H-dh)/2;
-      const padX=faceBox.width*.28,padY=faceBox.height*.34;
-      const sx=Math.max(0,faceBox.originX-padX),sy=Math.max(0,faceBox.originY-padY);
-      const sw=Math.min(v.videoWidth-sx,faceBox.width+padX*2),sh=Math.min(v.videoHeight-sy,faceBox.height+padY*2);
-      let x=dx+sx*scale,y=dy+sy*scale,w=sw*scale,h=sh*scale;
-      if(facing==='user')x=W-(x+w);
-      recordCtx.save();
-      recordCtx.beginPath();recordCtx.ellipse((x+w/2)*d,(y+h/2)*d,w*.56*d,h*.58*d,0,0,Math.PI*2);recordCtx.clip();
-      recordCtx.filter=`blur(${Math.max(22,Math.min(38,faceBox.width*scale*.22))}px) brightness(.75)`;
-      recordCtx.drawImage(v,sx,sy,sw,sh,x*d,y*d,w*d,h*d);
-      recordCtx.restore();
-    }
-  }
-  const track=recordStream?.getVideoTracks?.()[0];
-  if(track?.requestFrame)track.requestFrame();
-}
-function formatDuration(ms){
-  const total=Math.max(0,Math.floor(ms/1000));
-  return String(Math.floor(total/60)).padStart(2,'0')+':'+String(total%60).padStart(2,'0');
+  const recording=recorder?.state==='recording';
+  if(recording)rg.drawImage(c,0,0,rc.width,rc.height);
+  if(hl&&now>msgHold)$('msg').textContent=recording?'● تسجيل '+Math.floor((now-recStart)/1000)+' ثانية':'الأيدي: '+hands.filter(h=>!h.lost).length;
 }
 function startRecording(){
-  if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream){$('msg').textContent='تسجيل الفيديو غير مدعوم في هذا المتصفح';return}
-  if(faceBlurEnabled&&(!faceDetector||!faceBox||performance.now()-faceBoxAt>450)){$('msg').textContent='انتظر حتى يتم اكتشاف الوجه قبل التسجيل مع التمويه';return}
+  if(!started||!v.videoWidth)return say('اضغط ابدأ وانتظر الكاميرا');
+  if(!window.MediaRecorder||!rc.captureStream)return say('التسجيل غير مدعوم بهذا المتصفح');
   try{
-    recordCanvas=document.createElement('canvas');recordCanvas.width=c.width;recordCanvas.height=c.height;
-    recordCtx=recordCanvas.getContext('2d',{alpha:false});
-    if(!recordCtx)throw new Error('تعذر إنشاء لوحة التسجيل');
-    recordStream=recordCanvas.captureStream(30);
-    if(recordAudio?.stream?.getAudioTracks)recordAudio.stream.getAudioTracks().forEach(t=>{if(t.readyState==='live')recordStream.addTrack(t)});
-    const supported=typeof MediaRecorder.isTypeSupported==='function';
-    const candidates=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm'];
-    const mime=supported?candidates.find(t=>MediaRecorder.isTypeSupported(t)):'';
-    recorder=new MediaRecorder(recordStream,mime?{mimeType:mime}:undefined);
-    recordChunks=[];recordingElapsed=0;
-    recorder.ondataavailable=e=>{if(e.data&&e.data.size)recordChunks.push(e.data)};
-    recorder.onerror=e=>{$('msg').textContent='حدث خطأ أثناء التسجيل: '+(e.error?.message||'MediaRecorder');};
+    const k=Math.min(1,1280/Math.max(c.width,c.height));
+    rc.width=2*Math.round(c.width*k/2);rc.height=2*Math.round(c.height*k/2);
+    rg.drawImage(c,0,0,rc.width,rc.height);
+    recStream=rc.captureStream(30);
+    dest.stream.getAudioTracks().forEach(t=>recStream.addTrack(t.clone()));
+    const mime=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+    const parts=[];
+    recorder=new MediaRecorder(recStream,mime?{mimeType:mime}:undefined);
+    recorder.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};
+    recorder.onerror=e=>say('خطأ بالتسجيل: '+(e.error?.message||''));
     recorder.onstop=()=>{
-      recordingElapsed=Math.max(0,performance.now()-recordingStartedAt);
-      const type=recorder.mimeType||recordChunks.find(x=>x.type)?.type||'video/webm';
-      const blob=new Blob(recordChunks,{type});
-      recordStream?.getTracks().forEach(t=>t.stop());
-      recordStream=null;recording=false;
+      recStream.getTracks().forEach(t=>t.stop());
       $('record').textContent='بدء التسجيل';$('record').classList.remove('active');
-      if(!blob.size){$('msg').textContent='فشل التسجيل: الملف الناتج فارغ';return}
-      const url=URL.createObjectURL(blob);
-      const a=document.createElement('a');a.href=url;a.download='air-strings-recording.'+(type.includes('mp4')?'mp4':'webm');
-      a.textContent='حفظ الفيديو ('+formatDuration(recordingElapsed)+')';
-      a.style.cssText='position:fixed;top:80px;left:50%;transform:translateX(-50%);z-index:5;background:#06d6a0;color:#061b16;padding:12px 18px;border-radius:24px;text-decoration:none';
-      document.body.appendChild(a);$('msg').textContent='اكتمل التسجيل — '+formatDuration(recordingElapsed)+' — اضغط حفظ الفيديو';
-      setTimeout(()=>URL.revokeObjectURL(url),10*60*1000);
+      const type=recorder.mimeType||parts[0]?.type||'video/mp4';
+      if(!parts.length)return say('فشل التسجيل: الملف فارغ');
+      file=new File(parts,'air-piano.'+(type.includes('mp4')?'mp4':'webm'),{type});
+      $('save').hidden=false;say('اكتمل التسجيل، اضغط حفظ الفيديو');
     };
     recorder.start(1000);
-    recordingStartedAt=performance.now();recording=true;
+    recStart=performance.now();msgHold=0;$('save').hidden=true;
     $('record').textContent='إيقاف التسجيل';$('record').classList.add('active');
-    $('msg').textContent='جاري التسجيل 00:00';
-  }catch(e){
-    recordStream?.getTracks().forEach(t=>t.stop());recordStream=null;recording=false;
-    $('msg').textContent='تعذر بدء التسجيل: '+e.message;
-  }
+  }catch(e){say('تعذر التسجيل: '+e.message)}
 }
-function stopRecording(){
-  if(!recorder||recorder.state==='inactive')return;
-  try{recorder.stop();$('msg').textContent='جارٍ إنهاء ملف التسجيل…';}
-  catch(e){$('msg').textContent='تعذر إنهاء التسجيل: '+e.message;}
-}
-$('record').onclick=()=>recording?stopRecording():startRecording();
-$('faceBlur').onclick=async()=>{
-  const enable=!faceBlurEnabled;
-  if(enable&&!faceDetector){
-    $('msg').textContent='جارٍ تشغيل كاشف الوجه…';
-    try{
-      const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-      const m=await import(base+'/vision_bundle.mjs');
-      const files=await m.FilesetResolver.forVisionTasks(base+'/wasm');
-      const model='https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
-      faceDetector=await m.FaceDetector.createFromOptions(files,{baseOptions:{delegate:'CPU',modelAssetPath:model},runningMode:'VIDEO',minDetectionConfidence:.45});
-      faceStatus='كاشف الوجه جاهز';
-    }catch(e){faceDetector=null;$('msg').textContent='تعذّر تشغيل كاشف الوجه: '+e.message;return}
-  }
-  faceBlurEnabled=enable;
-  faceBox=null;faceBoxAt=0;lastFaceDetect=0;
-  $('faceBlur').textContent='تمويه الوجه: '+(faceBlurEnabled?'مفعّل':'متوقف');
-  $('faceBlur').classList.toggle('active',faceBlurEnabled);
-  $('faceBlur').setAttribute('aria-pressed',String(faceBlurEnabled));
-  $('msg').textContent=faceBlurEnabled?'التمويه مفعّل — انتظر اكتشاف الوجه':'تمويه الوجه متوقف';
+$('record').onclick=()=>recorder?.state==='recording'?recorder.stop():startRecording();
+$('save').onclick=async()=>{
+  if(navigator.canShare?.({files:[file]})){await navigator.share({files:[file]}).catch(()=>{});return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();
 };
-$('notes').querySelectorAll('[data-note]').forEach(button=>{
-  button.onclick=()=>{
-    selectedLetter=button.dataset.note;
-    $('notes').querySelectorAll('[data-note]').forEach(b=>b.classList.toggle('active',b===button));
-  };
+[...$('notes').children].forEach(b=>b.onclick=()=>{
+  letter=b.textContent;
+  [...$('notes').children].forEach(x=>x.classList.toggle('active',x===b));
 });
 async function camera(){
   v.srcObject?.getTracks().forEach(t=>t.stop());
   v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}});
-  v.style.transform=facing==='user'?'scaleX(-1)':'none';
-  hands=[];draft=null;last=-1;faceBox=null;faceBoxAt=0;faceStatus='بانتظار اكتشاف الوجه';
+  hands=[];draft=null;last=-1;
   await v.play();
 }
 $('flip').onclick=async()=>{
   facing=facing==='user'?'environment':'user';
   $('flip').textContent=facing==='user'?'كاميرا خلفية':'كاميرا أمامية';
-  if(started)try{await camera()}catch(e){$('msg').textContent='خطأ بالكاميرا: '+e.message}
+  if(started)try{await camera()}catch(e){say('خطأ بالكاميرا: '+e.message)}
 };
-$('clear').onclick=()=>{
-  strings=[];draft=null;nextStringColor=0;
-  hands.forEach(h=>{h.on=false;h.grab=null;h.free=false;h.off=0;h.onCount=0;h.old=null});
-};
+$('clear').onclick=()=>{strings=[];draft=null;colorN=0;hands.forEach(h=>{h.grab=null;h.free=false})};
 $('go').onclick=async()=>{
   if(navigator.audioSession)navigator.audioSession.type='playback';
   ac=new (window.AudioContext||window.webkitAudioContext)();
-  out=ac.createDynamicsCompressor();out.connect(ac.destination);recordAudio=ac.createMediaStreamDestination();out.connect(recordAudio);
-  note(14);
+  out=ac.createDynamicsCompressor();out.connect(ac.destination);
+  dest=ac.createMediaStreamDestination();out.connect(dest);
+  playMidi(60);
   $('go').remove();started=true;
   try{
     await camera();
-    $('msg').textContent='جاري تحميل تتبع اليد، انتظر…';
+    say('جاري تحميل تتبع اليد، انتظر…');
     draw();
     const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
     const m=await import(base+'/vision_bundle.mjs');
@@ -453,12 +285,8 @@ $('go').onclick=async()=>{
       minHandDetectionConfidence:.4,minHandPresenceConfidence:.4,minTrackingConfidence:.4
     });
     hl=await make('GPU').catch(()=>make('CPU'));
-    const faceModel='https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
-    // Face detection is initialized only when privacy mode is requested.
-    // Keeping it out of the hand-tracking startup avoids competing GPU tasks.
-    faceDetector=null;faceStatus='تمويه الوجه متوقف';
-    $('msg').textContent='تتبع اليد جاهز';
-  }catch(e){$('msg').textContent='خطأ: '+e.message}
+    msgHold=0;
+  }catch(e){say('خطأ: '+e.message)}
 };
 </script>
 </body>
