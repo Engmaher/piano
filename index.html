@@ -56,7 +56,7 @@ function note(k){playMidi(12*(3+Math.floor(k/7))+SEMI[k%7])}
 function pluck(s,u){
   const d=info(s), now=performance.now();
   if(now-(s.lastPluck||0)<220)return;
-  s.lastPluck=s.hit=now;s.u=u;note(d.midi);
+  s.lastPluck=s.hit=now;s.u=u;playMidi(d.midi);
 }
 function sweep(p,q,s){
   const r={x:q.x-p.x,y:q.y-p.y}, e={x:s.b.x-s.a.x,y:s.b.y-s.a.y}, den=r.x*e.y-r.y*e.x;
