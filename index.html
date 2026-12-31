@@ -289,7 +289,7 @@ async function camera(){
   v.srcObject?.getTracks().forEach(t=>t.stop());
   v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}});
   v.style.transform=facing==='user'?'scaleX(-1)':'none';
-  hands=[];draft=null;last=-1;
+  hands.forEach(h=>{h.pianoVoice?.();h.pianoVoice=null});pianoActive.clear();hands=[];draft=null;last=-1;
   await v.play();
 }
 $('modeStrings').onclick=()=>setMode('strings');
@@ -300,8 +300,8 @@ $('flip').onclick=async()=>{
   if(started)try{await camera()}catch(e){$('msg').textContent='خطأ بالكاميرا: '+e.message}
 };
 $('clear').onclick=()=>{
-  strings=[];draft=null;
-  hands.forEach(h=>{h.on=false;h.grab=null;h.free=false;h.off=0;h.onCount=0;h.old=null});
+  strings=[];draft=null;pianoActive.clear();
+  hands.forEach(h=>{h.pianoVoice?.();h.pianoVoice=null;h.pianoKey=null;h.on=false;h.grab=null;h.free=false;h.off=0;h.onCount=0;h.old=null});
 };
 $('go').onclick=async()=>{
   if(navigator.audioSession)navigator.audioSession.type='playback';
