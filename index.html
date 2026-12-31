@@ -23,7 +23,7 @@ button{font:inherit;border:0;border-radius:24px;padding:12px 16px;background:#ff
 <div id="bar"><button id="flip">كاميرا أمامية</button><button id="clear">مسح الكل</button><button id="faceBlur" aria-pressed="false">تمويه الوجه: متوقف</button><button id="record">بدء التسجيل</button></div>
 <script type="module">
 const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
-let W,H,ac,out,recordAudio,recorder=null,recordChunks=[],recording=false,hl,faceDetector=null,faceBox=null,faceBoxAt=0,lastFaceDetect=0,recordCanvas=null,recordCtx=null,strings=[],draft=null,hands=[],nid=0,nextStringColor=0,facing='environment',started=false,prevT=0,fps=0;
+let W,H,ac,out,recordAudio,recorder=null,recordChunks=[],recording=false,recordingStartedAt=0,recordingElapsed=0,hl,faceDetector=null,faceBox=null,faceBoxAt=0,lastFaceDetect=0,faceStatus='جارٍ تحميل كاشف الوجه',recordCanvas=null,recordCtx=null,recordStream=null,strings=[],draft=null,hands=[],nid=0,nextStringColor=0,facing='environment',started=false,prevT=0,fps=0;
 function size(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0);if(recordCanvas){recordCanvas.width=W*d;recordCanvas.height=H*d}}
 addEventListener('resize',size);size();
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
@@ -31,7 +31,7 @@ const mix=(a,b,u)=>({x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u});
 const alpha=(cut,dt)=>1/(1+1/(6.283*cut*dt));
 const NAMES=['دو','ري','مي','فا','صول','لا','سي'], SEMI=[0,2,4,5,7,9,11];
 const TIPS=[8]; // Only the index fingertip plucks air strings.
-const FINGER_TIP_COLORS={4:'#ff4d6d',8:'#00e5ff',12:'#ffd166',16:'#b8ff3b',20:'#c77dff'};
+const FINGER_TIP_COLORS={4:'#ff4d6d',8:'#00e5ff'};
 const TYPES=[['Soprano',28,'#06d6a0'],['Alto',21,'#ffd166'],['Tenor',14,'#f78c3b'],['Bass',7,'#ef476f']];
 const NEON_COLORS=['#00F5FF','#FF2BD6','#B6FF00','#FF6A00','#7C4DFF','#00FF85','#FF3B5C','#FFD600'];
 const LETTERS=['A','B','C','D','E','F','G'];
@@ -93,10 +93,9 @@ function grabAt(p){
   let best=null,bestD=Infinity;
   for(const s of strings){
     const da=dist(p,s.a), db=dist(p,s.b);
-    if(Math.min(da,db)<=42){
-      const mode=da<=db?'a':'b', d=Math.min(da,db);
-      if(d<bestD){best={s,mode};bestD=d}
-    }
+    const mode=da<=db?'a':'b', d=Math.min(da,db);
+    const alreadyHeld=hands.some(h=>h.on&&h.grab?.s===s&&h.grab.mode===mode);
+    if(d<=42&&!alreadyHeld&&d<bestD){best={s,mode};bestD=d}
   }
   return best;
 }
@@ -157,18 +156,21 @@ function track(res){
   // Match detections to existing hands by wrist + palm position. Handedness is
   // a preference, not a hard gate: MediaPipe can flip its label between frames.
   const candidates=[];
+  const diagonal=Math.hypot(W,H);
   detections.forEach((lm,i)=>{
     const raw=lm.map(pt), side=res.handedness?.[i]?.[0]?.categoryName||res.handednesses?.[i]?.[0]?.categoryName||'unknown';
     rest.forEach((h,j)=>{
-      const wrist=dist(h.p[0],raw[0]), palm=dist(h.p[9],raw[9]);
-      const penalty=side!=='unknown'&&h.side!=='unknown'&&side!==h.side?85:0;
-      candidates.push({i,j,cost:wrist*.7+palm*.3+penalty});
+      const dt=Math.max(0,Math.min(.12,(now-h.t)/1000));
+      const predicted={x:h.p[0].x+h.d[0].x*dt*.35,y:h.p[0].y+h.d[0].y*dt*.35};
+      const wrist=dist(predicted,raw[0]), palm=dist(h.p[9],raw[9]);
+      const penalty=side!=='unknown'&&h.side!=='unknown'&&side!==h.side?diagonal*.12:0;
+      candidates.push({i,j,cost:wrist*.78+palm*.22+penalty,gate:wrist});
     });
   });
   candidates.sort((a,b)=>a.cost-b.cost);
   const matched=new Map();
   for(const c of candidates){
-    if(c.cost>260||matched.has(c.i)||used.has(c.j))continue;
+    if(c.gate>Math.max(85,Math.min(190,diagonal*.17))||matched.has(c.i)||used.has(c.j))continue;
     matched.set(c.i,c.j);used.add(c.j);
   }
   detections.forEach((lm,i)=>{
@@ -274,13 +276,17 @@ function draw(){
       track(hl.detectForVideo(v,now));
       if(faceDetector&&now-lastFaceDetect>=100){
         lastFaceDetect=now;
-        const faceResult=faceDetector.detectForVideo(v,now);
-        const box=faceResult.detections?.[0]?.boundingBox;
-        if(box&&box.width>0&&box.height>0){faceBox={originX:box.originX,originY:box.originY,width:box.width,height:box.height};faceBoxAt=now;}
-        else if(now-faceBoxAt>500)faceBox=null;
+        try{
+          const faceResult=faceDetector.detectForVideo(v,now);
+          const box=faceResult.detections?.[0]?.boundingBox;
+          if(box&&Number.isFinite(box.originX)&&Number.isFinite(box.originY)&&box.width>0&&box.height>0){faceBox={originX:box.originX,originY:box.originY,width:box.width,height:box.height};faceBoxAt=now;faceStatus='الوجه مكتشف';}
+          else if(now-faceBoxAt>450){faceBox=null;faceStatus='لم يتم اكتشاف الوجه';}
+        }catch(faceError){faceBox=null;faceStatus='تعذّر كشف الوجه';faceDetector=null;}
       }
       fps=fps*.9+100/Math.max(1,now-prevT);prevT=now;
-      $('msg').textContent='الأيدي: '+hands.filter(h=>!h.lost).length+' | السرعة: '+Math.round(fps);
+      const faceInfo=faceBlurEnabled?' | الوجه: '+(faceBox&&now-faceBoxAt<450?'مكتشف':'غير مكتشف'):'';
+      const recInfo=recording?' | التسجيل '+formatDuration(performance.now()-recordingStartedAt):'';
+      $('msg').textContent='الأيدي: '+hands.filter(h=>!h.lost).length+' | السرعة: '+Math.round(fps)+faceInfo+recInfo;
     }catch(e){$('msg').textContent='خطأ بالتتبع: '+e.message}
   }
   g.clearRect(0,0,W,H);
@@ -298,7 +304,7 @@ function draw(){
   hands.forEach(h=>{
     if(h.lost)return;
     BONES.forEach(b=>b.slice(1).forEach((j,n)=>line(h.p[b[n]],h.p[j],'#ffffff77',1)));
-    [4,8,12,16,20].forEach(j=>dot(h.p[j],5,FINGER_TIP_COLORS[j]));
+    [4,8].forEach(j=>dot(h.p[j],6,FINGER_TIP_COLORS[j]));
   });
   paintRecordingFrame();
 }
@@ -306,45 +312,78 @@ function paintRecordingFrame(){
   if(!recording||!recordCtx||!recordCanvas)return;
   recordCtx.clearRect(0,0,recordCanvas.width,recordCanvas.height);
   recordCtx.drawImage(c,0,0);
-  if(!faceBlurEnabled||!faceBox||!v.videoWidth||!v.videoHeight)return;
-  const d=recordCanvas.width/Math.max(1,W);
-  const scale=Math.max(W/v.videoWidth,H/v.videoHeight);
-  const dw=v.videoWidth*scale,dh=v.videoHeight*scale,dx=(W-dw)/2,dy=(H-dh)/2;
-  let x=dx+faceBox.originX*scale,y=dy+faceBox.originY*scale;
-  const w=faceBox.width*scale,h=faceBox.height*scale;
-  if(facing==='user')x=W-(x+w);
-  const cx=(x+w/2)*d,cy=(y+h/2)*d,rx=w*.82*d,ry=h*.95*d;
-  recordCtx.save();
-  recordCtx.beginPath();recordCtx.ellipse(cx,cy,rx,ry,0,0,Math.PI*2);recordCtx.clip();
-  recordCtx.filter=`blur(${Math.max(18,Math.min(32,w*.16))}px) brightness(.75)`;
-  recordCtx.drawImage(v,dx*d,dy*d,dw*d,dh*d);
-  recordCtx.restore();
+  if(faceBlurEnabled){
+    const fresh=faceBox&&performance.now()-faceBoxAt<450;
+    if(!fresh){
+      // Fail closed: never export an unblurred frame while face privacy is on.
+      recordCtx.save();recordCtx.filter='blur(26px)';recordCtx.drawImage(c,0,0);recordCtx.restore();
+    }else if(v.videoWidth&&v.videoHeight){
+      const d=recordCanvas.width/Math.max(1,W);
+      const scale=Math.max(W/v.videoWidth,H/v.videoHeight);
+      const dw=v.videoWidth*scale,dh=v.videoHeight*scale,dx=(W-dw)/2,dy=(H-dh)/2;
+      const padX=faceBox.width*.28,padY=faceBox.height*.34;
+      const sx=Math.max(0,faceBox.originX-padX),sy=Math.max(0,faceBox.originY-padY);
+      const sw=Math.min(v.videoWidth-sx,faceBox.width+padX*2),sh=Math.min(v.videoHeight-sy,faceBox.height+padY*2);
+      let x=dx+sx*scale,y=dy+sy*scale,w=sw*scale,h=sh*scale;
+      if(facing==='user')x=W-(x+w);
+      recordCtx.save();
+      recordCtx.beginPath();recordCtx.ellipse((x+w/2)*d,(y+h/2)*d,w*.56*d,h*.58*d,0,0,Math.PI*2);recordCtx.clip();
+      recordCtx.filter=`blur(${Math.max(22,Math.min(38,faceBox.width*scale*.22))}px) brightness(.75)`;
+      recordCtx.drawImage(v,sx,sy,sw,sh,x*d,y*d,w*d,h*d);
+      recordCtx.restore();
+    }
+  }
+  const track=recordStream?.getVideoTracks?.()[0];
+  if(track?.requestFrame)track.requestFrame();
+}
+function formatDuration(ms){
+  const total=Math.max(0,Math.floor(ms/1000));
+  return String(Math.floor(total/60)).padStart(2,'0')+':'+String(total%60).padStart(2,'0');
 }
 function startRecording(){
-  if(!window.MediaRecorder||!c.captureStream){$('msg').textContent='تسجيل الفيديو غير مدعوم في هذا المتصفح';return}
-  recordCanvas=document.createElement('canvas');
-  recordCanvas.width=c.width;recordCanvas.height=c.height;
-  recordCtx=recordCanvas.getContext('2d');
-  const stream=recordCanvas.captureStream(30);
-  if(recordAudio)recordAudio.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
-  const mime=['video/mp4;codecs=h264,aac','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+  if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream){$('msg').textContent='تسجيل الفيديو غير مدعوم في هذا المتصفح';return}
+  if(faceBlurEnabled&&(!faceDetector||!faceBox||performance.now()-faceBoxAt>450)){$('msg').textContent='انتظر حتى يتم اكتشاف الوجه قبل التسجيل مع التمويه';return}
   try{
-    recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
-    recordChunks=[];
+    recordCanvas=document.createElement('canvas');recordCanvas.width=c.width;recordCanvas.height=c.height;
+    recordCtx=recordCanvas.getContext('2d',{alpha:false});
+    if(!recordCtx)throw new Error('تعذر إنشاء لوحة التسجيل');
+    recordStream=recordCanvas.captureStream(30);
+    if(recordAudio?.stream?.getAudioTracks)recordAudio.stream.getAudioTracks().forEach(t=>{if(t.readyState==='live')recordStream.addTrack(t)});
+    const supported=typeof MediaRecorder.isTypeSupported==='function';
+    const candidates=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm'];
+    const mime=supported?candidates.find(t=>MediaRecorder.isTypeSupported(t)):'';
+    recorder=new MediaRecorder(recordStream,mime?{mimeType:mime}:undefined);
+    recordChunks=[];recordingElapsed=0;
     recorder.ondataavailable=e=>{if(e.data&&e.data.size)recordChunks.push(e.data)};
+    recorder.onerror=e=>{$('msg').textContent='حدث خطأ أثناء التسجيل: '+(e.error?.message||'MediaRecorder');};
     recorder.onstop=()=>{
-      const type=recorder.mimeType||'video/webm',blob=new Blob(recordChunks,{type}),url=URL.createObjectURL(blob);
+      recordingElapsed=Math.max(0,performance.now()-recordingStartedAt);
+      const type=recorder.mimeType||recordChunks.find(x=>x.type)?.type||'video/webm';
+      const blob=new Blob(recordChunks,{type});
+      recordStream?.getTracks().forEach(t=>t.stop());
+      recordStream=null;recording=false;
+      $('record').textContent='بدء التسجيل';$('record').classList.remove('active');
+      if(!blob.size){$('msg').textContent='فشل التسجيل: الملف الناتج فارغ';return}
+      const url=URL.createObjectURL(blob);
       const a=document.createElement('a');a.href=url;a.download='air-strings-recording.'+(type.includes('mp4')?'mp4':'webm');
-      a.textContent='حفظ الفيديو المسجل';a.style.cssText='position:fixed;top:80px;left:50%;transform:translateX(-50%);z-index:5;background:#06d6a0;color:#061b16;padding:12px 18px;border-radius:24px;text-decoration:none';
-      document.body.appendChild(a);$('msg').textContent='اكتمل التسجيل — اضغط حفظ الفيديو';
-      setTimeout(()=>URL.revokeObjectURL(url),60000);
+      a.textContent='حفظ الفيديو ('+formatDuration(recordingElapsed)+')';
+      a.style.cssText='position:fixed;top:80px;left:50%;transform:translateX(-50%);z-index:5;background:#06d6a0;color:#061b16;padding:12px 18px;border-radius:24px;text-decoration:none';
+      document.body.appendChild(a);$('msg').textContent='اكتمل التسجيل — '+formatDuration(recordingElapsed)+' — اضغط حفظ الفيديو';
+      setTimeout(()=>URL.revokeObjectURL(url),10*60*1000);
     };
-    recorder.start(500);recording=true;$('record').textContent='إيقاف التسجيل';$('record').classList.add('active');$('msg').textContent='جاري تسجيل الفيديو…';
-  }catch(e){$('msg').textContent='تعذر بدء التسجيل: '+e.message}
+    recorder.start(1000);
+    recordingStartedAt=performance.now();recording=true;
+    $('record').textContent='إيقاف التسجيل';$('record').classList.add('active');
+    $('msg').textContent='جاري التسجيل 00:00';
+  }catch(e){
+    recordStream?.getTracks().forEach(t=>t.stop());recordStream=null;recording=false;
+    $('msg').textContent='تعذر بدء التسجيل: '+e.message;
+  }
 }
 function stopRecording(){
-  if(recorder&&recorder.state!=='inactive')recorder.stop();
-  recording=false;$('record').textContent='بدء التسجيل';$('record').classList.remove('active');
+  if(!recorder||recorder.state==='inactive')return;
+  try{recorder.stop();$('msg').textContent='جارٍ إنهاء ملف التسجيل…';}
+  catch(e){$('msg').textContent='تعذر إنهاء التسجيل: '+e.message;}
 }
 $('record').onclick=()=>recording?stopRecording():startRecording();
 $('faceBlur').onclick=()=>{
@@ -352,6 +391,7 @@ $('faceBlur').onclick=()=>{
   $('faceBlur').textContent='تمويه الوجه: '+(faceBlurEnabled?'مفعّل':'متوقف');
   $('faceBlur').classList.toggle('active',faceBlurEnabled);
   $('faceBlur').setAttribute('aria-pressed',String(faceBlurEnabled));
+  $('msg').textContent=faceBlurEnabled?'التمويه مفعّل — لن يبدأ التسجيل حتى يُكتشف الوجه':'تمويه الوجه متوقف';
 };
 $('notes').querySelectorAll('[data-note]').forEach(button=>{
   button.onclick=()=>{
@@ -363,7 +403,7 @@ async function camera(){
   v.srcObject?.getTracks().forEach(t=>t.stop());
   v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}});
   v.style.transform=facing==='user'?'scaleX(-1)':'none';
-  hands=[];draft=null;last=-1;
+  hands=[];draft=null;last=-1;faceBox=null;faceBoxAt=0;faceStatus='بانتظار اكتشاف الوجه';
   await v.play();
 }
 $('flip').onclick=async()=>{
@@ -396,8 +436,9 @@ $('go').onclick=async()=>{
     hl=await make('GPU').catch(()=>make('CPU'));
     const faceModel='https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
     const makeFace=delegate=>m.FaceDetector.createFromOptions(files,{baseOptions:{delegate,modelAssetPath:faceModel},runningMode:'VIDEO',minDetectionConfidence:.5});
-    faceDetector=await makeFace('GPU').catch(()=>makeFace('CPU'));
-    $('msg').textContent='التتبع جاهز — تمويه الوجه '+(faceBlurEnabled?'مفعّل':'متوقف');
+    try{faceDetector=await makeFace('GPU').catch(()=>makeFace('CPU'));faceStatus='كاشف الوجه جاهز';}
+    catch(faceError){faceDetector=null;faceStatus='كاشف الوجه غير متاح';}
+    $('msg').textContent='تتبع اليد جاهز — '+faceStatus;
   }catch(e){$('msg').textContent='خطأ: '+e.message}
 };
 </script>
