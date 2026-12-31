@@ -35,12 +35,13 @@ const TYPES=[['Soprano',28,'#06d6a0'],['Alto',21,'#ffd166'],['Tenor',14,'#f78c3b
 const LETTERS=['A','B','C','D','E','F','G'];
 const LETTER_SEMITONES={A:9,B:11,C:0,D:2,E:4,F:5,G:7};
 let selectedLetter='C';
-function pitchForGeometry(a,b,letter=selectedLetter){
-  // String length selects octave 1–6. Only a left-leaning angle adds a sharp.
+function pitchForGeometry(a,b,letter=selectedLetter,octaveOverride=null){
+  // Initial octave is based on string length; while dragging, the octave is
+  // stepped in stable 40px length increments instead of remapped to the screen.
   const diagonal=Math.hypot(W,H);
   const min=Math.max(65,diagonal*.08), max=Math.max(min+1,diagonal*.68);
   const t=Math.max(0,Math.min(1,(dist(a,b)-min)/(max-min)));
-  const octave=6-Math.round(t*5);
+  const octave=Number.isInteger(octaveOverride)?Math.max(1,Math.min(6,octaveOverride)):6-Math.round(t*5);
   const angle=Math.atan2(b.y-a.y,b.x-a.x);
   const sharp=angle < -Math.PI/15; // 12-degree threshold on the left-leaning side only.
   const semitone=(LETTER_SEMITONES[letter]??0)+(sharp?1:0);
@@ -53,7 +54,7 @@ function info(s){
   return pitchForGeometry(s.a,s.b,s.letter||selectedLetter);
 }
 function updateStringPitch(s){
-  Object.assign(s,pitchForGeometry(s.a,s.b,s.letter||selectedLetter));
+  Object.assign(s,pitchForGeometry(s.a,s.b,s.letter||selectedLetter,s.octave));
 }
 const keyName=k=>NAMES[k%7]+(2+Math.floor(k/7));
 const midiName=m=>['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][m%12]+(Math.floor(m/12)-1);
@@ -103,8 +104,15 @@ function grabAt(p){
 function apply(h){
   const gr=h.grab;
   if(gr.mode!=='move'){
+    const s=gr.s, before=dist(s.a,s.b);
+    if(!Number.isInteger(s.octave))s.octave=pitchForGeometry(s.a,s.b,s.letter||selectedLetter).octave;
     gr.s[gr.mode]={x:h.pin.x,y:h.pin.y};
-    updateStringPitch(gr.s);
+    const after=dist(s.a,s.b);
+    s.octaveTravel=(s.octaveTravel||0)+(after-before);
+    while(s.octaveTravel>=40&&s.octave>1){s.octave--;s.octaveTravel-=40}
+    while(s.octaveTravel<=-40&&s.octave<6){s.octave++;s.octaveTravel+=40}
+    if((s.octave===1&&s.octaveTravel>0)||(s.octave===6&&s.octaveTravel<0))s.octaveTravel=0;
+    updateStringPitch(s);
     return;
   }
   const dx=h.pin.x-gr.last.x, dy=h.pin.y-gr.last.y;
