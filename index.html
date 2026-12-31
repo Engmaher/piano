@@ -31,6 +31,7 @@ const mix=(a,b,u)=>({x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u});
 const alpha=(cut,dt)=>1/(1+1/(6.283*cut*dt));
 const NAMES=['دو','ري','مي','فا','صول','لا','سي'], SEMI=[0,2,4,5,7,9,11];
 const TIPS=[8]; // Only the index fingertip plucks air strings.
+const FINGER_TIP_COLORS={4:'#ff4d6d',8:'#00e5ff',12:'#ffd166',16:'#b8ff3b',20:'#c77dff'};
 const TYPES=[['Soprano',28,'#06d6a0'],['Alto',21,'#ffd166'],['Tenor',14,'#f78c3b'],['Bass',7,'#ef476f']];
 const NEON_COLORS=['#00F5FF','#FF2BD6','#B6FF00','#FF6A00','#7C4DFF','#00FF85','#FF3B5C','#FFD600'];
 const LETTERS=['A','B','C','D','E','F','G'];
@@ -131,6 +132,11 @@ function release(h){
   h.on=false;h.grab=null;h.free=false;
 }
 
+function thumbFoldedIntoPalm(lm,palm){
+  // Ignore thumb-based gestures when the thumb tip is tucked into the palm.
+  // This does not disable index-finger plucking.
+  return dist(lm[4],lm[9])/palm < .38 && dist(lm[4],lm[5])/palm < .55;
+}
 function indexFingerExtended(p){
   const ax=p[5].x-p[6].x, ay=p[5].y-p[6].y;
   const bx=p[7].x-p[6].x, by=p[7].y-p[6].y;
@@ -186,7 +192,8 @@ function track(res){
     // Use normalized image landmarks for pinch geometry. World landmarks are
     // optional in MediaPipe results and must never decide whether a hand exists.
     const palm=Math.max(dist(lm[0],lm[9]),dist(lm[5],lm[17])*1.4,.0001);
-    const pinch=dist(lm[4],lm[8])/palm;
+    const thumbTucked=thumbFoldedIntoPalm(lm,palm);
+    const pinch=thumbTucked?Infinity:dist(lm[4],lm[8])/palm;
     const close=pinch<.30, hold=pinch<.43;
     if(h.on?hold:close){
       h.off=0;h.onCount=(h.onCount||0)+1;
@@ -283,7 +290,7 @@ function draw(){
   hands.forEach(h=>{
     if(h.lost)return;
     BONES.forEach(b=>b.slice(1).forEach((j,n)=>line(h.p[b[n]],h.p[j],'#ffffff77',1)));
-    [4,8].forEach(j=>dot(h.p[j],5,h.on&&j<9?'#ffd166':'#4cc9f0'));
+    [4,8,12,16,20].forEach(j=>dot(h.p[j],5,FINGER_TIP_COLORS[j]));
   });
 }
 function startRecording(){
