@@ -100,22 +100,34 @@ function release(h){
 function track(res){
   const now=performance.now(), mirror=facing==='user';
   const k=Math.max(W/v.videoWidth,H/v.videoHeight);
-  const pt=l=>{const x=l.x*v.videoWidth*k+(W-v.videoWidth*k)/2;return {x:mirror?W-x:x,y:l.y*v.videoHeight*k+(H-v.videoHeight*k)/2}};
-  const rest=[...hands], next=[];
-  res.landmarks.forEach((lm,i)=>{
-    const raw=lm.map(pt), w=res.worldLandmarks[i];
-    const side=res.handedness?.[i]?.[0]?.categoryName||res.handednesses?.[i]?.[0]?.categoryName||'unknown';
-    let best=-1,bd=145;
+  const pt=l=>{
+    const x=l.x*v.videoWidth*k+(W-v.videoWidth*k)/2;
+    return {x:mirror?W-x:x,y:l.y*v.videoHeight*k+(H-v.videoHeight*k)/2};
+  };
+  const detections=(res.landmarks||[]).filter(lm=>Array.isArray(lm)&&lm.length>=21);
+  const rest=[...hands], next=[], used=new Set();
+  // Match detections to existing hands by wrist + palm position. Handedness is
+  // a preference, not a hard gate: MediaPipe can flip its label between frames.
+  const candidates=[];
+  detections.forEach((lm,i)=>{
+    const raw=lm.map(pt), side=res.handedness?.[i]?.[0]?.categoryName||res.handednesses?.[i]?.[0]?.categoryName||'unknown';
     rest.forEach((h,j)=>{
-      if(side!=='unknown'&&h.side!=='unknown'&&h.side!==side)return;
-      const d=dist(h.p[0],raw[0])+(side!=='unknown'&&h.side===side?-45:0);
-      if(d<bd){bd=d;best=j}
+      const wrist=dist(h.p[0],raw[0]), palm=dist(h.p[9],raw[9]);
+      const penalty=side!=='unknown'&&h.side!=='unknown'&&side!==h.side?85:0;
+      candidates.push({i,j,cost:wrist*.7+palm*.3+penalty});
     });
+  });
+  candidates.sort((a,b)=>a.cost-b.cost);
+  const matched=new Map();
+  for(const c of candidates){
+    if(c.cost>260||matched.has(c.i)||used.has(c.j))continue;
+    matched.set(c.i,c.j);used.add(c.j);
+  }
+  detections.forEach((lm,i)=>{
+    const raw=lm.map(pt), side=res.handedness?.[i]?.[0]?.categoryName||res.handednesses?.[i]?.[0]?.categoryName||'unknown';
     let h;
-    if(best<0){
-      h={id:++nid,side,on:false,off:0,onCount:0,p:raw,d:raw.map(()=>({x:0,y:0})),t:now,lost:false,old:null};
-    }else{
-      h=rest.splice(best,1)[0];
+    if(matched.has(i)){
+      h=rest[matched.get(i)];
       h.side=side;
       if(h.lost){
         h.p=raw;h.d=raw.map(()=>({x:0,y:0}));h.old=null;h.t=now;h.lost=false;
@@ -126,14 +138,15 @@ function track(res){
         h.p=raw.map((q,j)=>mix(h.p[j],q,alpha(1.2+.02*Math.hypot(h.d[j].x,h.d[j].y),dt)));
         h.t=now;
       }
+    }else{
+      h={id:++nid,side,on:false,off:0,onCount:0,p:raw,d:raw.map(()=>({x:0,y:0})),t:now,lost:false,old:null};
     }
-    // Robust thumb-index pinch. Ignore all other fingers: strict reach
-    // gates rejected valid pinches for some hand sizes and camera angles.
-    if(!w||!w[0]||!w[4]||!w[5]||!w[8]||!w[17])return;
-    const palm=Math.max(dist(w[0],w[5]),dist(w[0],w[17]),.0001);
-    const pinch=dist(w[4],w[8])/palm;
-    const close=pinch<.30;
-    const hold=pinch<.43;
+
+    // Use normalized image landmarks for pinch geometry. World landmarks are
+    // optional in MediaPipe results and must never decide whether a hand exists.
+    const palm=Math.max(dist(lm[0],lm[9]),dist(lm[5],lm[17])*1.4,.0001);
+    const pinch=dist(lm[4],lm[8])/palm;
+    const close=pinch<.30, hold=pinch<.43;
     if(h.on?hold:close){
       h.off=0;h.onCount=(h.onCount||0)+1;
       h.pin=mix(h.p[4],h.p[8],.5);
@@ -145,13 +158,14 @@ function track(res){
     next.push(h);
   });
   rest.forEach(h=>{
+    if(used.has(rest.indexOf(h)))return;
     h.old=null;h.lost=true;
-    if(now-h.t<250)next.push(h);
+    if(now-h.t<400)next.push(h);
     else if(h.on)release(h);
   });
   hands=next;
   hands.forEach(h=>{if(h.grab&&h.on&&!h.lost&&!h.off)apply(h)});
-  const free=hands.filter(h=>h.on&&h.free).sort((a,b)=>a.pin.x-b.pin.x);
+  const free=hands.filter(h=>h.on&&h.free&&!h.lost).sort((a,b)=>a.pin.x-b.pin.x);
   if(free.length>=2)draft={a:free[0].pin,b:free[1].pin,ids:[free[0].id,free[1].id]};
   else if(draft){
     let held=false;
