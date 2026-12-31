@@ -31,11 +31,25 @@ const alpha=(cut,dt)=>1/(1+1/(6.283*cut*dt));
 const NAMES=['دو','ري','مي','فا','صول','لا','سي'], SEMI=[0,2,4,5,7,9,11];
 const TIPS=[8]; // Only the index fingertip plucks air strings.
 const TYPES=[['Soprano',28,'#06d6a0'],['Alto',21,'#ffd166'],['Tenor',14,'#f78c3b'],['Bass',7,'#ef476f']];
+function midiForLength(len){
+  // Air Strings-style tuning: short strings are higher, long strings lower.
+  // Use every chromatic semitone from C2 through C7.
+  const diagonal=Math.hypot(W,H);
+  const min=Math.max(65,diagonal*.08), max=Math.max(min+1,diagonal*.68);
+  const t=Math.max(0,Math.min(1,(len-min)/(max-min)));
+  return Math.round(96-t*60);
+}
+function pitchForLength(len){
+  const midi=midiForLength(len);
+  const band=midi>=84?0:midi>=72?1:midi>=60?2:3;
+  return {midi,type:TYPES[band][0],color:TYPES[band][2]};
+}
 function info(s){
   if(s.type&&Number.isFinite(s.midi))return {type:s.type,midi:s.midi,color:s.color};
-  const len=dist(s.a,s.b), t=len/Math.hypot(W,H);
-  const q=t<.2?0:t<.35?1:t<.5?2:3;
-  return {type:TYPES[q][0],midi:12*(3+Math.floor(TYPES[q][1]/7))+SEMI[TYPES[q][1]%7],color:TYPES[q][2]};
+  return pitchForLength(dist(s.a,s.b));
+}
+function updateStringPitch(s){
+  Object.assign(s,pitchForLength(dist(s.a,s.b)));
 }
 const keyName=k=>NAMES[k%7]+(2+Math.floor(k/7));
 const midiName=m=>['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][m%12]+(Math.floor(m/12)-1);
@@ -69,20 +83,26 @@ function grabAt(p){
   let best=null,bestD=Infinity;
   for(const s of strings){
     if(hands.some(h=>h.grab?.s===s&&h.grab.mode==='move'))continue;
+    const da=dist(p,s.a), db=dist(p,s.b);
+    if(Math.min(da,db)<=48){
+      const mode=da<=db?'a':'b', d=Math.min(da,db);
+      if(d<bestD){best={s,mode};bestD=d}
+      continue;
+    }
     const dx=s.b.x-s.a.x,dy=s.b.y-s.a.y,len2=dx*dx+dy*dy;
-    const rawT=len2?((p.x-s.a.x)*dx+(p.y-s.a.y)*dy)/len2:0;
-    const t=Math.max(0,Math.min(1,rawT));
+    const t=len2?Math.max(0,Math.min(1,((p.x-s.a.x)*dx+(p.y-s.a.y)*dy)/len2)):0;
     const d=dist(p,mix(s.a,s.b,t));
-    let mode='move',limit=30;
-    if(rawT<=0){mode='a';limit=45}
-    else if(rawT>=1){mode='b';limit=45}
-    if(d<limit&&d<bestD){best={s,mode,...(mode==='move'?{last:p}:{})};bestD=d}
+    if(d<30&&d<bestD){best={s,mode:'move',last:p};bestD=d}
   }
   return best;
 }
 function apply(h){
   const gr=h.grab;
-  if(gr.mode!=='move'){gr.s[gr.mode]=h.pin;return}
+  if(gr.mode!=='move'){
+    gr.s[gr.mode]={x:h.pin.x,y:h.pin.y};
+    updateStringPitch(gr.s);
+    return;
+  }
   const dx=h.pin.x-gr.last.x, dy=h.pin.y-gr.last.y;
   gr.s.a={x:gr.s.a.x+dx,y:gr.s.a.y+dy};gr.s.b={x:gr.s.b.x+dx,y:gr.s.b.y+dy};
   gr.last=h.pin;
@@ -177,7 +197,7 @@ function track(res){
     });
     if(!held){
       if(dist(draft.a,draft.b)>50){
-        const a={...draft.a},b={...draft.b},initial=info({a,b});
+        const a={...draft.a},b={...draft.b},initial=pitchForLength(dist(a,b));
         const s={a,b,type:initial.type,midi:initial.midi,color:initial.color,hit:0,u:.5,lastPluck:0};
         strings.push(s);pluck(s,.5);
       }
