@@ -80,9 +80,7 @@ function apply(h){
   gr.last=h.pin;
 }
 function release(h){
-  const now=performance.now();
-  const good=[...h.hist].reverse().find(e=>now-e.t>120)||h.hist[0];
-  if(good)h.pin=good.p;
+  // Keep the latest filtered pinch position; an older history sample causes a visible snap-back.
   if(h.grab){
     apply(h);
     if(dist(h.pin,trash())<60)strings=strings.filter(s=>s!==h.grab.s);
@@ -228,7 +226,11 @@ $('flip').onclick=async()=>{
   $('flip').textContent=facing==='user'?'كاميرا خلفية':'كاميرا أمامية';
   if(started)try{await camera()}catch(e){$('msg').textContent='خطأ بالكاميرا: '+e.message}
 };
-$('clear').onclick=()=>{strings=[];draft=null;hands.forEach(h=>h.grab=null)};
+$('clear').onclick=()=>{
+  strings=[];draft=null;
+  // Reset gesture state too, so held pinches cannot recreate a draft immediately.
+  hands.forEach(h=>{h.on=false;h.grab=null;h.free=false;h.off=0;h.onCount=0;h.hist=[];h.old=null});
+};
 $('go').onclick=async()=>{
   if(navigator.audioSession)navigator.audioSession.type='playback';
   ac=new (window.AudioContext||window.webkitAudioContext)();
