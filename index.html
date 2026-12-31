@@ -101,22 +101,35 @@ function track(res){
   const rest=[...hands], next=[];
   res.landmarks.forEach((lm,i)=>{
     const raw=lm.map(pt), w=res.worldLandmarks[i];
+    const side=res.handedness?.[i]?.[0]?.categoryName||res.handednesses?.[i]?.[0]?.categoryName||'unknown';
     let best=-1,bd=300;
-    rest.forEach((h,j)=>{const d=dist(h.p[0],raw[0]);if(d<bd){bd=d;best=j}});
+    // Prefer the same MediaPipe handedness label to prevent left/right identity swaps.
+    rest.forEach((h,j)=>{
+      if(side!=='unknown'&&h.side!=='unknown'&&h.side!==side)return;
+      const d=dist(h.p[0],raw[0])+(side!=='unknown'&&h.side===side?-90:0);
+      if(d<bd){bd=d;best=j}
+    });
     let h;
     if(best<0){
-      h={id:++nid,on:false,off:0,hist:[],p:raw,d:raw.map(()=>({x:0,y:0})),t:now,lost:false,old:null};
+      h={id:++nid,side,on:false,off:0,onCount:0,hist:[],p:raw,d:raw.map(()=>({x:0,y:0})),t:now,lost:false,old:null};
     }else{
       h=rest.splice(best,1)[0];
-      const dt=Math.max(.001,(now-h.t)/1000);
-      h.d=h.d.map((d,j)=>mix(d,{x:(raw[j].x-h.p[j].x)/dt,y:(raw[j].y-h.p[j].y)/dt},alpha(1,dt)));
-      h.old=h.lost?null:h.p;
-      h.p=raw.map((q,j)=>mix(h.p[j],q,alpha(1.2+.02*Math.hypot(h.d[j].x,h.d[j].y),dt)));
-      h.t=now;h.lost=false;
+      h.side=side;
+      if(h.lost){
+        // Reacquisition resets the filter to the observed pose, avoiding a drag jump.
+        h.p=raw;h.d=raw.map(()=>({x:0,y:0}));h.old=null;h.hist=[];
+        h.t=now;h.lost=false;
+      }else{
+        const dt=Math.max(.001,(now-h.t)/1000);
+        h.d=h.d.map((d,j)=>mix(d,{x:(raw[j].x-h.p[j].x)/dt,y:(raw[j].y-h.p[j].y)/dt},alpha(1,dt)));
+        h.old=h.p;
+        h.p=raw.map((q,j)=>mix(h.p[j],q,alpha(1.2+.02*Math.hypot(h.d[j].x,h.d[j].y),dt)));
+        h.t=now;
+      }
     }
     // Gesture control uses ONLY thumb (4) + index fingertip (8).
     // Middle/ring/pinky landmarks are deliberately excluded from all gestures.
-    const pinch=dist(w[4],w[8])/(dist(w[0],w[9])||1);
+    const pinch=dist(w[4],w[8])/(dist(w[0],w[5])||1);
     const want=h.on?pinch<.48:pinch<.30;
     if(want){
       h.off=0;
